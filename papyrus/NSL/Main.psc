@@ -81,7 +81,8 @@ Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
 Float Property POISON_SHARE = 0.75 AutoReadOnly     ; одно отравление дутня/кровососа — доля макс. здоровья
 Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда
-Float Property POISON_TICK = 0.5 AutoReadOnly
+Float Property POISON_TICK = 0.1 AutoReadOnly       ; 0.5 с давали заметные рывки здоровья (в игре 2026-10-13)
+Float Property POISON_DEDUP = 0.4 AutoReadOnly      ; одно попадание бывает двумя событиями OnHit (лог 2026-10-13)
 Float Property POISON_DAMAGE_FACTOR = 0.15 AutoReadOnly   ; fPoisonDamageFactor
 Float Property POISON_EXP = 0.365 AutoReadOnly            ; fPoisonArmorDmgReductionExp
 Float Property POISON_MIN_COEF = 0.01 AutoReadOnly        ; fPoisonMinDamageReduction
@@ -108,6 +109,8 @@ Float LastPA
 Bool LastInPA
 Float LastMaxHP
 Float LastPost
+Actor LastPoisonAttacker
+Float LastPoisonTime
 Float[] PoisonPerTick                                ; отравления: урон за тик и сколько тиков осталось
 Int[] PoisonTicks
 Bool DebugOn
@@ -358,18 +361,30 @@ EndFunction
 ; --- яд дутня и кровососа ---------------------------------------------------------------------
 
 ; Попадание дутня или кровососа (оружием, не эффектом): новое отравление поверх уже идущих.
+; От одного врага — не чаще раза в POISON_DEDUP секунд: так атаковать дутень и кровосос не успевают, а вторым
+; событием одного и того же попадания отравление не удваивается.
 Function AddPoison(Actor akAttacker)
+    Float now = Utility.GetCurrentRealTime()
+    If akAttacker == LastPoisonAttacker && now - LastPoisonTime < POISON_DEDUP
+        If DebugOn
+            Log("poison dup t=" + now + " " + akAttacker.GetActorBase())
+            Flush()
+        EndIf
+        Return
+    EndIf
+    LastPoisonAttacker = akAttacker
+    LastPoisonTime = now
     Float total = POISON_SHARE * MaxHealth() * ThreatScale()
     Float resist = Player.GetValue(PoisonResist)
     Float coef = PoisonCoef(total / POISON_DURATION, resist)
-    Int ticks = Math.Ceiling(POISON_DURATION / POISON_TICK)
+    Int ticks = Math.Floor(POISON_DURATION / POISON_TICK + 0.5)
     PoisonPerTick.Add(total * coef / ticks)
     PoisonTicks.Add(ticks)
     If PoisonTicks.Length == 1
         StartTimer(POISON_TICK, TIMER_POISON)
     EndIf
     If DebugOn
-        Log("poison " + akAttacker.GetActorBase() + " total=" + (total * coef) + " resist=" + resist + " coef=" \
+        Log("poison t=" + now + " " + akAttacker.GetActorBase() + " total=" + (total * coef) + " resist=" + resist + " coef=" \
             + coef + " active=" + PoisonTicks.Length)
         Flush()
     EndIf
@@ -553,7 +568,7 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
     If attacker
         who = attacker.GetActorBase() + " lvl=" + attacker.GetLevel() + " unarmed=" + attacker.GetValue(UnarmedDamage)
     EndIf
-    Log("hit " + who + " src=" + akSource + " proj=" + akProjectile + " dmg=" + (LastHealth - current) \
+    Log("hit t=" + Utility.GetCurrentRealTime() + " " + who + " src=" + akSource + " proj=" + akProjectile + " dmg=" + (LastHealth - current) \
         + " DR=" + Player.GetValue(DamageResist) + " ER=" + Player.GetValue(EnergyResist) \
         + " power=" + abPowerAttack + " bash=" + abBashAttack)
     LastHealth = current
