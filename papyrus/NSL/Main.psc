@@ -95,7 +95,7 @@ Int Property FAR_HARBOR_CREATURES = 0x057760 AutoReadOnly   ; DLC03AchievementCr
                                                             ; отшельника и туманного ползуна нет ActorType*
 String Property LOG_PATH = ".\\Data\\NoSafeLevel\\" AutoReadOnly
 String Property LOG_FILE = "NoSafeLevel.log" AutoReadOnly
-Int Property MAX_LOG_LINES = 120 AutoReadOnly
+Int Property MAX_LOG_LINES = 400 AutoReadOnly
 
 Actor Player
 Bool Calculated
@@ -111,6 +111,9 @@ Float LastMaxHP
 Float LastPost
 Actor LastPoisonAttacker
 Float LastPoisonTime
+Float DebugPoisonSecond
+Float DebugPoisonTotal
+Int DebugPoisonTicks
 Float[] PoisonPerTick                                ; отравления: урон за тик и сколько тиков осталось
 Int[] PoisonTicks
 Bool DebugOn
@@ -385,7 +388,7 @@ Function AddPoison(Actor akAttacker)
     EndIf
     If DebugOn
         Log("poison t=" + now + " " + akAttacker.GetActorBase() + " total=" + (total * coef) + " resist=" + resist + " coef=" \
-            + coef + " active=" + PoisonTicks.Length)
+            + coef + " active=" + PoisonTicks.Length + " hp=" + Player.GetValue(Health) + "/" + MaxHealth())
         Flush()
     EndIf
 EndFunction
@@ -416,6 +419,32 @@ Function TickPoison()
     EndIf
     If PoisonTicks.Length > 0
         StartTimer(POISON_TICK, TIMER_POISON)
+    EndIf
+    If DebugOn
+        LogPoisonTick(damage)
+    EndIf
+EndFunction
+
+; Отладка яда: строка раз в секунду и итог, когда все отравления кончились. Отсчёт урона попаданий (LastHealth)
+; сдвигается на урон яда, чтобы dmg в строке hit был уроном самого удара.
+Function LogPoisonTick(Float afDamage)
+    Float current = Player.GetValue(Health)
+    LastHealth = current
+    DebugPoisonSecond += afDamage
+    DebugPoisonTotal += afDamage
+    DebugPoisonTicks += 1
+    If PoisonTicks.Length == 0
+        Log("poison over t=" + Utility.GetCurrentRealTime() + " applied=" + DebugPoisonTotal + " ticks=" \
+            + DebugPoisonTicks + " hp=" + current + "/" + MaxHealth())
+        DebugPoisonSecond = 0.0
+        DebugPoisonTotal = 0.0
+        DebugPoisonTicks = 0
+        Flush()
+    ElseIf DebugPoisonTicks % 10 == 0
+        Log("poison tick t=" + Utility.GetCurrentRealTime() + " last1s=" + DebugPoisonSecond + " active=" \
+            + PoisonTicks.Length + " hp=" + current + "/" + MaxHealth())
+        DebugPoisonSecond = 0.0
+        Flush()
     EndIf
 EndFunction
 
@@ -570,7 +599,8 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
     EndIf
     Log("hit t=" + Utility.GetCurrentRealTime() + " " + who + " src=" + akSource + " proj=" + akProjectile + " dmg=" + (LastHealth - current) \
         + " DR=" + Player.GetValue(DamageResist) + " ER=" + Player.GetValue(EnergyResist) \
-        + " power=" + abPowerAttack + " bash=" + abBashAttack)
+        + " power=" + abPowerAttack + " bash=" + abBashAttack + " blocked=" + abHitBlocked + " hp=" + current + "/" \
+        + MaxHealth() + " poisons=" + PoisonTicks.Length)
     LastHealth = current
     Flush()
 EndEvent
