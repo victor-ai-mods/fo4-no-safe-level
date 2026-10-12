@@ -43,7 +43,7 @@ STRINGS = {
         'STRONG_GHOULS': 'Stronger feral ghouls',
         'STRONG_GHOULS_HELP': 'Feral ghoul bites take a large share of your health, more for stronger ghouls.',
         'STRONG_POISON': 'Stronger bloatfly and bloodbug poison',
-        'STRONG_POISON_HELP': 'Their poison drains most of your health over a few seconds, and poisonings stack. '
+        'STRONG_POISON_HELP': 'Their poison drains a large share of your health over a few seconds, and poisonings stack. '
                               'Poison resistance helps.',
     },
     'ru': {
@@ -62,7 +62,7 @@ STRINGS = {
         'STRONG_GHOULS': 'Усилить гулей',
         'STRONG_GHOULS_HELP': 'Укус дикого гуля отнимает большую долю здоровья, у сильных гулей — больше.',
         'STRONG_POISON': 'Усилить яд дутней и кровососов',
-        'STRONG_POISON_HELP': 'Их яд за несколько секунд отнимает большую часть здоровья, отравления складываются. '
+        'STRONG_POISON_HELP': 'Их яд за несколько секунд отнимает большую долю здоровья, отравления складываются. '
                               'Сопротивление яду помогает.',
     },
 }

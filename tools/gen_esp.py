@@ -46,6 +46,7 @@ RACE_BLOATFLY = 0x029463                        # их яд скрипт уси�
 RACE_BLOODBUG = 0x02456D
 KW_DAMAGE_TYPE_POISON = 0x04B25B
 EQUP_EITHER_HAND = 0x013F44
+HATCHLING_PERK = 0x16962E                       # crMirelurkSpawnDamage50, переопределяется
 # DATA ванильного crPoisonEffect (0x1FE6A2): ValueMod Health, Hostile|Detrimental|FX Persist|No Death Dispel,
 # сопротивление PoisonResist, ядовитый hit shader. Своя копия — без сопротивления (его считает скрипт),
 # с No Hit Event и доставкой Target Actor (Spell.Cast из скрипта).
@@ -89,6 +90,8 @@ EPFT_AVIF = 8
 CF_GET_AV, CF_GET_IS_ID, CF_IS_WEAPON_IN_LIST = 14, 72, 398
 CF_HAS_KEYWORD, CF_EP_IS_DAMAGE_TYPE = 560, 736
 CF_EP_MAGIC_SPELL_HAS_KEYWORD = 693
+CF_GET_GLOBAL_VALUE = 74
+FN_MULTIPLY_VALUE = 3
 OP_EQ, OP_NE, OP_GE, OP_LT = 0, 1, 3, 4
 FLAG_OR = 0x01
 
@@ -204,6 +207,27 @@ def poison_records():
     return kw, mgefs, spells
 
 
+def hatchling_perk_override():
+    """Переопределение ванильного crMirelurkSpawnDamage50 (EP 35 Mod Weapon Attack Damage, Multiply Value 5.0) —
+    перк детёнышей болотника и прочих NPC кладки, сделанных на RadRoachRace. Их укус — UnarmedRadRoach, по нему
+    они попадают в полосу таракана, и её множитель, рассчитанный на урон 2, ложился на ×5 (в силовой броне
+    ~половина здоровья за укус). Теперь ×5 действует, только если цель не игрок или мод выключен:
+    по игроку детёныш бьёт как таракан. Вкладка 2 у EP 35 — цель (ваниль ставит там GetIsID(Player))."""
+    r = Record(b'PERK', HATCHLING_PERK, 'crMirelurkSpawnDamage50')
+    r.add(b'DESC', zstring(''))
+    r.add(b'DATA', bytes([0, 0, 1, 0, 0]))
+    r.add(b'PRKE', struct.pack('<BBB', 2, 0, 0))
+    r.add(b'DATA', struct.pack('<BBB', 35, FN_MULTIPLY_VALUE, 3))
+    r.add(b'PRKC', struct.pack('<B', 2))
+    r.add(b'CTDA', ctda(CF_GET_IS_ID, 0.0, PLAYER_BASE, OP_EQ, FLAG_OR))
+    r.add(b'CTDA', ctda(CF_GET_GLOBAL_VALUE, 0.0, FID_ENABLED))
+    r.add(b'EPFT', struct.pack('<B', 1))
+    r.add(b'EPFB', struct.pack('<H', 0))
+    r.add(b'EPFD', struct.pack('<f', 5.0))
+    r.add(b'PRKF', b'')
+    return r
+
+
 def fallback_conditions(groups):
     out = []
     for group in groups:
@@ -310,7 +334,7 @@ def build(data):
     for fid in ACTOR_TYPE_KEYWORDS.values():
         actor_types.add(b'LNAM', struct.pack('<I', fid))
     groups = [(b'GLOB', globs), (b'KYWD', [kw]), (b'AVIF', avifs), (b'FLST', [actor_types]), (b'MGEF', mgefs),
-              (b'SPEL', spells), (b'PERK', [perk]), (b'QUST', [quest])]
+              (b'SPEL', spells), (b'PERK', [perk, hatchling_perk_override()]), (b'QUST', [quest])]
     return groups, next_av, table
 
 
@@ -321,13 +345,13 @@ def check(path, n_entries, n_avifs, next_av_end):
     sigs = (b'GLOB', b'KYWD', b'AVIF', b'FLST', b'MGEF', b'SPEL', b'PERK', b'QUST')
     counts = {sig.decode(): sum(1 for _ in plugin.records(sig)) for sig in sigs}
     assert counts == {'GLOB': 6, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
-                      'SPEL': POISON_SLOTS, 'PERK': 1, 'QUST': 1}, counts
-    ids = [r.local_id for sig in sigs for r in plugin.records(sig)]
+                      'SPEL': POISON_SLOTS, 'PERK': 2, 'QUST': 1}, counts
+    ids = [r.local_id for sig in sigs for r in plugin.records(sig) if r.form_id >> 24 == 1]   # свои, без переопределений
     assert max(ids) < NEXT_OBJECT_ID, 'FormID за NEXT_OBJECT_ID'
     assert next_av_end <= FID_POISON_KEYWORD & 0xFFF, 'AVIF полос налезли на FormID яда'
     assert FID_KNOWN & 0xFFFFFF not in ids, 'FormID 0x805 занят снова (был FLST до 1.0.1)'
     assert len(ids) == len(set(ids)), 'повторяющиеся FormID'
-    perk = next(plugin.records(b'PERK'))
+    perk = next(r for r in plugin.records(b'PERK') if r.form_id == FID_PERK)
     n = sum(1 for tag, _ in perk.subrecords() if tag == b'PRKE')
     assert n == n_entries, 'записей в перке: %d' % n
     funcs = {struct.unpack_from('<H', data, 8)[0] for tag, data in perk.subrecords() if tag == b'CTDA'}

@@ -168,8 +168,8 @@ def main():
     print('\nЯд дутня/кровососа: доля макс. здоровья за одно отравление при сопротивлении яду:')
     for level in (15, 50, 75):
         h = hp(level)
-        total = 0.75 * h
-        print('  ур.%d (HP %d): %s' % (level, h, ', '.join('сопр.%d %.0f%%' % (r, 75 * poison_coef(total / 5, r))
+        total = 0.5 * h
+        print('  ур.%d (HP %d): %s' % (level, h, ', '.join('сопр.%d %.0f%%' % (r, 50 * poison_coef(total / 5, r))
                                                           for r in (0, 10, 30, 60, 100))))
 
 

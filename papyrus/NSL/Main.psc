@@ -90,7 +90,7 @@ Float Property PA_REFERENCE = 0.7 AutoReadOnly      ; PADamageMult целой в
 Float Property HP_REF_BASE = 105.0 AutoReadOnly     ; HP при ВЫН 5: 80 + 5·5 + (L − 1)·(2.5 + 5/2)
 Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
-Float Property POISON_SHARE = 0.75 AutoReadOnly     ; одно отравление дутня/кровососа — доля макс. здоровья
+Float Property POISON_SHARE = 0.5 AutoReadOnly      ; одно отравление дутня/кровососа — доля макс. здоровья (было 0.75)
 Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда; = длительность в EFIT NSL_PoisonSpell*
 Float Property POISON_BASE_MAGNITUDE = 1.0 AutoReadOnly   ; магнитуда в EFIT NSL_PoisonSpell*, HP/с
 Float Property POISON_DEDUP = 0.4 AutoReadOnly      ; одно попадание бывает двумя событиями OnHit (лог 2026-10-13)
