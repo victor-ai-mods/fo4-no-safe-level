@@ -19,6 +19,15 @@ Scriptname NSL:Main extends Quest
 ; каждая целая часть ванильной силовой брони снижает его на 0.05 (EnchPA_ReducePADamageMult), полный
 ; костюм — 0.7. Мод компенсирует ровно эти 0.7: в целой силовой броне урон такой же, как в обычной
 ; броне с тем же DR, каждая сломанная часть добавляет урона (PA_REFERENCE).
+; Гули: к их укусу добавляется доля максимального здоровья игрока (BandExtraHP, 0.2 у слабейшего варианта
+; .. 0.5 у сильнейшего), броня её не гасит. Цель задаётся в единицах до множителя сложности после брони
+; (fDiffMultHPToPC*), поэтому доля делится на него.
+;
+; Яд дутня и кровососа (их ванильный яд — 25 и 15 HP за 5 с): каждое попадание добавляет своё отравление на
+; POISON_SHARE максимального здоровья за POISON_DURATION секунд, отравления складываются. «Уровень угрозы»
+; масштабирует, сопротивление яду гасит по формуле движка (Actor::CheckResistance ->
+; CombatFormulas::CalcResistedPercentage, 1.10.163: (fPoisonDamageFactor · урон в секунду / сопр.)^exp,
+; в пределах 0.01..0.85, при сопр. 0 — без изменений).
 ;
 ; Здоровье врагов. Движок даёт NPC здоровье = раса + запись NPC + fNPCHealthLevelBonus (5) · (уровень − 1)
 ; (Fallout4.exe 1.10.163, 0x1405BADF0; у игрока своя GMST fPCHealthLevelBonus). Если задан предел
@@ -40,6 +49,9 @@ GlobalVariable Property NSL_Debug Auto Const Mandatory
 GlobalVariable Property NSL_HealthLevelCap Auto Const Mandatory
 ActorValue Property NSL_HealthCapApplied Auto Const Mandatory
 FormList Property NSL_ActorTypes Auto Const Mandatory
+ActorValue Property PoisonResist Auto Const Mandatory
+Race Property BloatflyRace Auto Const Mandatory
+Race Property BloodbugRace Auto Const Mandatory
 
 ; Таблица полос (генерируется tools/gen_esp.py из data/bands.json).
 ActorValue[] Property BandAV Auto Const Mandatory
@@ -48,6 +60,7 @@ Float[] Property BandPhys Auto Const Mandatory
 Float[] Property BandEnergy Auto Const Mandatory
 Float[] Property BandFloorCoef Auto Const Mandatory
 Float[] Property BandKWeight Auto Const Mandatory    ; 0 — атака существа: её урон и так растёт с уровнем, K не нужен
+Float[] Property BandExtraHP Auto Const Mandatory    ; доля макс. здоровья игрока сверх урона полосы (гули)
 String[] Property BandName Auto Const Mandatory
 Float[] Property KLevel Auto Const Mandatory
 Float[] Property KValue Auto Const Mandatory
@@ -66,6 +79,15 @@ Float Property PA_REFERENCE = 0.7 AutoReadOnly      ; PADamageMult целой в
 Float Property HP_REF_BASE = 105.0 AutoReadOnly     ; HP при ВЫН 5: 80 + 5·5 + (L − 1)·(2.5 + 5/2)
 Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
+Float Property POISON_SHARE = 0.75 AutoReadOnly     ; одно отравление дутня/кровососа — доля макс. здоровья
+Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда
+Float Property POISON_TICK = 0.5 AutoReadOnly
+Float Property POISON_DAMAGE_FACTOR = 0.15 AutoReadOnly   ; fPoisonDamageFactor
+Float Property POISON_EXP = 0.365 AutoReadOnly            ; fPoisonArmorDmgReductionExp
+Float Property POISON_MIN_COEF = 0.01 AutoReadOnly        ; fPoisonMinDamageReduction
+Float Property POISON_MAX_COEF = 0.85 AutoReadOnly        ; fPoisonMaxDamageReduction
+Int Property TIMER_POLL = 0 AutoReadOnly
+Int Property TIMER_POISON = 1 AutoReadOnly
 Float Property SCAN_RADIUS = 10000.0 AutoReadOnly   ; ~ загруженная область снаружи (uGridsToLoad 5)
 String Property FAR_HARBOR = "DLCCoast.esm" AutoReadOnly
 Int Property FAR_HARBOR_CREATURES = 0x057760 AutoReadOnly   ; DLC03AchievementCreaturesKeyword: у рас краба-
@@ -84,6 +106,10 @@ Float LastEnabled
 Float LastPre
 Float LastPA
 Bool LastInPA
+Float LastMaxHP
+Float LastPost
+Float[] PoisonPerTick                                ; отравления: урон за тик и сколько тиков осталось
+Int[] PoisonTicks
 Bool DebugOn
 Float LastHealth
 String[] LogLines
@@ -116,14 +142,29 @@ Function Setup()
     Scanning = false
     Calculated = false
     DebugOn = false
+    If !PoisonPerTick
+        PoisonPerTick = new Float[0]
+        PoisonTicks = new Int[0]
+    EndIf
+    ; Попадания по игроку нужны всегда (яд), не только для отладки. Событие одноразовое — OnHit
+    ; подписывается заново; подписка из сохранения снимается, чтобы не было двух (яд сработал бы дважды).
+    UnregisterForHitEvent(Player)
+    RegisterForHitEvent(Player)
     Check()
-    StartTimer(POLL_INTERVAL)
+    StartTimer(POLL_INTERVAL, TIMER_POLL)
+    If PoisonTicks.Length > 0
+        StartTimer(POISON_TICK, TIMER_POISON)
+    EndIf
 EndFunction
 
 Event OnTimer(int aiTimerID)
+    If aiTimerID == TIMER_POISON
+        TickPoison()
+        Return
+    EndIf
     Check()
     CapEnemyHealth()
-    StartTimer(POLL_INTERVAL)
+    StartTimer(POLL_INTERVAL, TIMER_POLL)
 EndEvent
 
 Function Check()
@@ -135,10 +176,15 @@ Function Check()
     Float pre = SurvivalPreMult()
     Float pa = Player.GetValue(PADamageMult)
     Bool inPA = Player.IsInPowerArmor()
+    Float maxHP = MaxHealth()
+    Float post = DifficultyPostMult()
     If !Calculated || level != LastLevel || Math.abs(dr - LastDR) > 0.5 || Math.abs(er - LastER) > 0.5 \
-            || threat != LastThreat || enabled != LastEnabled || pre != LastPre || pa != LastPA || inPA != LastInPA
-        Recalc(level, dr, er, threat, enabled, pre, pa, inPA)
+            || threat != LastThreat || enabled != LastEnabled || pre != LastPre || pa != LastPA || inPA != LastInPA \
+            || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost
+        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post)
         Calculated = true
+        LastMaxHP = maxHP
+        LastPost = post
         LastLevel = level
         LastDR = dr
         LastER = er
@@ -163,9 +209,45 @@ Float Function SurvivalPreMult()
     Return 1.0
 EndFunction
 
-; afPA — PADamageMult (движок умножает на него урон до брони), abInPA — игрок в силовой броне.
+; Множитель сложности для урона по игроку после брони (на Выживании — fDiffMultHPToPCSV = 2).
+Float Function DifficultyPostMult()
+    Int d = Game.GetDifficulty()
+    String setting = "fDiffMultHPToPCSV"
+    If d == 0
+        setting = "fDiffMultHPToPCVE"
+    ElseIf d == 1
+        setting = "fDiffMultHPToPCE"
+    ElseIf d == 2
+        setting = "fDiffMultHPToPCN"
+    ElseIf d == 3
+        setting = "fDiffMultHPToPCH"
+    ElseIf d == 4
+        setting = "fDiffMultHPToPCVH"
+    EndIf
+    Float v = Game.GetGameSettingFloat(setting)
+    If v <= 0.0
+        Return 1.0
+    EndIf
+    Return v
+EndFunction
+
+; Максимальное здоровье игрока (текущее / доля; у мёртвого — базовое).
+Float Function MaxHealth()
+    Float pct = Player.GetValuePercentage(Health)
+    If pct > 0.001
+        Return Player.GetValue(Health) / pct
+    EndIf
+    Return Player.GetBaseValue(Health)
+EndFunction
+
+Float Function ThreatScale()
+    Return Math.pow(2.0, (NSL_ThreatLevel.GetValue() - 5.0) / 4.0)
+EndFunction
+
+; afPA — PADamageMult (движок умножает на него урон до брони), abInPA — игрок в силовой броне,
+; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони.
 Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEnabled, Float afPre, Float afPA, \
-        Bool abInPA)
+        Bool abInPA, Float afMaxHP, Float afPost)
     Int n = BandAV.Length
     Int i = 0
     If afEnabled < 0.5
@@ -202,11 +284,11 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
             q = Math.Min(Math.Max(kBand * total, BandFloorCoef[i] * floorDamage) / total, Q_MAX)
             kind = BandKind[i]
             If kind == KIND_PHYS || kind == KIND_MIXED
-                y = SolvePhys(ph, q, s, afPre, afDR, afPA)
+                y = SolvePhys(ph, q, s, afPre, afDR, afPA, BandExtraHP[i] * afMaxHP * s / afPost)
             ElseIf kind == KIND_ENERGY
                 y = SolveEnergy(en, q, s, afPre, afER, afPA)
             Else
-                y = SolveEnergy(en, q, s, afPre, afER, afPA) / SolvePhys(ph, q, s, afPre, afDR, afPA)
+                y = SolveEnergy(en, q, s, afPre, afER, afPA) / SolvePhys(ph, q, s, afPre, afDR, afPA, 0.0)
             EndIf
         EndIf
         Player.SetValue(BandAV[i], y - 1.0)
@@ -258,10 +340,11 @@ Float Function InvertArmor(Float afTarget, Float afResist)
 EndFunction
 
 ; Физический урон: множитель действует до брони. afPA — множитель силовой брони, движок применяет его
-; до брони вместе с нашим, цель он не меняет.
-Float Function SolvePhys(Float afDamage, Float afScale, Float afThreat, Float afPre, Float afResist, Float afPA)
+; до брони вместе с нашим, цель он не меняет. afExtra — добавка к цели после брони (гули).
+Float Function SolvePhys(Float afDamage, Float afScale, Float afThreat, Float afPre, Float afResist, Float afPA, \
+        Float afExtra)
     Float paper = afScale * afDamage * afPre
-    Float target = afThreat * paper * SoftCoef(paper, afResist)
+    Float target = afThreat * paper * SoftCoef(paper, afResist) + afExtra
     Return InvertArmor(target, afResist) / (afDamage * afPre * afPA)
 EndFunction
 
@@ -270,6 +353,55 @@ Float Function SolveEnergy(Float afDamage, Float afScale, Float afThreat, Float 
     Float paper = afScale * afDamage * afPre
     Float target = afThreat * paper * SoftCoef(paper, afResist)
     Return target / (afDamage * afPre * afPA * Coef(afDamage, afResist))
+EndFunction
+
+; --- яд дутня и кровососа ---------------------------------------------------------------------
+
+; Попадание дутня или кровососа (оружием, не эффектом): новое отравление поверх уже идущих.
+Function AddPoison(Actor akAttacker)
+    Float total = POISON_SHARE * MaxHealth() * ThreatScale()
+    Float resist = Player.GetValue(PoisonResist)
+    Float coef = PoisonCoef(total / POISON_DURATION, resist)
+    Int ticks = Math.Ceiling(POISON_DURATION / POISON_TICK)
+    PoisonPerTick.Add(total * coef / ticks)
+    PoisonTicks.Add(ticks)
+    If PoisonTicks.Length == 1
+        StartTimer(POISON_TICK, TIMER_POISON)
+    EndIf
+    If DebugOn
+        Log("poison " + akAttacker.GetActorBase() + " total=" + (total * coef) + " resist=" + resist + " coef=" \
+            + coef + " active=" + PoisonTicks.Length)
+        Flush()
+    EndIf
+EndFunction
+
+; Доля урона эффекта, проходящая через сопротивление яду (afRate — урон в секунду, как магнитуда эффекта).
+Float Function PoisonCoef(Float afRate, Float afResist)
+    If afResist <= 0.0 || afRate <= 0.0
+        Return 1.0
+    EndIf
+    Float m = Math.pow(POISON_DAMAGE_FACTOR * afRate / afResist, POISON_EXP)
+    Return Math.Min(Math.Max(m, POISON_MIN_COEF), POISON_MAX_COEF)
+EndFunction
+
+Function TickPoison()
+    Float damage = 0.0
+    Int i = PoisonTicks.Length - 1
+    While i >= 0
+        damage += PoisonPerTick[i]
+        PoisonTicks[i] = PoisonTicks[i] - 1
+        If PoisonTicks[i] <= 0
+            PoisonTicks.Remove(i)
+            PoisonPerTick.Remove(i)
+        EndIf
+        i -= 1
+    EndWhile
+    If damage > 0.0 && !Player.IsDead()
+        Player.DamageValue(Health, damage)
+    EndIf
+    If PoisonTicks.Length > 0
+        StartTimer(POISON_TICK, TIMER_POISON)
+    EndIf
 EndFunction
 
 ; --- здоровье врагов --------------------------------------------------------------------------
@@ -378,10 +510,8 @@ Function UpdateDebug()
         LastHealth = Player.GetValue(Health)
         Log("debug on")
         LogState()
-        RegisterForHitEvent(Player)
     ElseIf !wanted && DebugOn
         DebugOn = false
-        UnregisterForHitEvent(Player)
         Log("debug off")
         Flush()
     EndIf
@@ -390,7 +520,7 @@ EndFunction
 Function LogState()
     Log("state level=" + LastLevel + " DR=" + LastDR + " ER=" + LastER + " threat=" + LastThreat \
         + " enabled=" + LastEnabled + " pre=" + LastPre + " PA=" + LastInPA + " PADamageMult=" + LastPA \
-        + " K=" + KFor(LastLevel))
+        + " K=" + KFor(LastLevel) + " maxHP=" + LastMaxHP + " post=" + LastPost)
     Int i = 0
     String line = "bands"
     While i < BandAV.Length
@@ -407,11 +537,18 @@ EndFunction
 
 Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource, Projectile akProjectile, \
         bool abPowerAttack, bool abSneakAttack, bool abBashAttack, bool abHitBlocked, string asMaterialName)
+    RegisterForHitEvent(Player)                      ; сразу: событие одноразовое, следующее попадание не потерять
+    Actor attacker = akAggressor as Actor
+    If attacker && (akSource as Weapon) && NSL_Enabled.GetValue() >= 0.5
+        Race r = attacker.GetRace()
+        If r == BloatflyRace || r == BloodbugRace
+            AddPoison(attacker)
+        EndIf
+    EndIf
     If !DebugOn
         Return
     EndIf
     Float current = Player.GetValue(Health)
-    Actor attacker = akAggressor as Actor
     String who = "none"
     If attacker
         who = attacker.GetActorBase() + " lvl=" + attacker.GetLevel() + " unarmed=" + attacker.GetValue(UnarmedDamage)
@@ -421,7 +558,6 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
         + " power=" + abPowerAttack + " bash=" + abBashAttack)
     LastHealth = current
     Flush()
-    RegisterForHitEvent(Player)
 EndEvent
 
 Function Log(String asLine)

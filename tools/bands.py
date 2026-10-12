@@ -38,6 +38,10 @@ CREATURE_RANGED = {'WeapBloatfly', 'WeapMirelurkQueenLeft', 'WeapMirelurkQueenRi
 # консоли, ×1/×4/×13 дают 30/27/26; откуда урон и его рост с уровнем, не найдено). При уроне 1 множитель
 # полосы тянул выстрел к «полу» с ошибкой в разы — дутень убивал с одного выстрела.
 MEASURED_HIT = {'WeapBloatfly': 27.0}
+# Гули: к нынешнему урону укуса добавляется доля максимального здоровья игрока — от слабейшего варианта
+# (наименьший UnarmedDamage) к сильнейшему линейно (решение 2026-10-12: гули били слишком слабо).
+GHOUL_WEAPONS = {'UnarmedFeralGhoul', 'UnarmedGlowingOne'}
+GHOUL_EXTRA_HP = (0.20, 0.50)
 # «Безоружные» атаки людей: их урон с уровнем не растёт, им K нужен, как оружию.
 HUMAN_UNARMED = {'UnarmedHuman', 'UnarmedSuperMutant', 'UnarmedPowerArmor', 'BoxingGlove', 'Knuckles',
                  'PowerFist', 'DeathclawGauntlet'}
@@ -191,12 +195,17 @@ def build():
         # Сплошные диапазоны UnarmedDamage: границы посередине между встречающимися значениями,
         # чтобы вариант с непредусмотренным значением (моды) попал в ближайшую полосу, а не выпал.
         avs = sorted({v for _, values in members for v in values})
+        ghoul = all(m[0]['edid'] in GHOUL_WEAPONS for m in members)
         for i, v in enumerate(avs):
             lo = 0.0 if i == 0 else (avs[i - 1] + v) / 2
             hi = CREATURE_AV_MAX if i == len(avs) - 1 else (v + avs[i + 1]) / 2
+            extra = 0.0
+            if ghoul:
+                t = (v - avs[0]) / (avs[-1] - avs[0]) if len(avs) > 1 else 0.0
+                extra = round(GHOUL_EXTRA_HP[0] + t * (GHOUL_EXTRA_HP[1] - GHOUL_EXTRA_HP[0]), 4)
             bands.append({'kind': 'creature', 'name': 'creature_%g_av%g' % (base, v), 'dtype': 'phys',
                           'phys': round(base + v, 2), 'energy': 0.0, 'floor_coef': 1.0, 'k_weight': 0.0,
-                          'lo': lo, 'hi': hi, 'weapons': sorted(m[0]['id'] for m in members),
+                          'extra_hp': extra, 'lo': lo, 'hi': hi, 'weapons': sorted(m[0]['id'] for m in members),
                           'edids': sorted(m[0]['edid'] for m in members)})
 
     for i in range(len(UNARMED_EDGES) - 1):

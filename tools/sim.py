@@ -54,9 +54,17 @@ def floor_damage(level):
     return (105.0 + 5.0 * (level - 1)) / 16.0
 
 
-def solve_phys(p, q, s, pre, r, pa=1.0):
+def solve_phys(p, q, s, pre, r, pa=1.0, extra=0.0):
+    """extra — добавка к цели после брони (гули: доля макс. здоровья · s / множитель сложности)."""
     paper = q * p * pre
-    return invert(s * paper * soft(paper, r), r) / (p * pre * pa)
+    return invert(s * paper * soft(paper, r) + extra, r) / (p * pre * pa)
+
+
+def poison_coef(rate, resist):
+    """Доля урона яда через сопротивление (CombatFormulas::CalcResistedPercentage, константы яда)."""
+    if resist <= 0 or rate <= 0:
+        return 1.0
+    return min(max((0.15 * rate / resist) ** 0.365, 0.01), 0.85)
 
 
 def solve_energy(p, q, s, pre, r, pa=1.0):
@@ -137,6 +145,32 @@ def main():
             cells.append('%s %.0f->%.1f' % (label, hp(level) / van, hp(level) / mod))
         where = ' СБ %.2f' % pa if pa else ''
         print('  ур.%d DR %d ER %d угроза %d%s: %s' % (level, dr, er, threat, where, '; '.join(cells)))
+
+    print('\nГули: укус без надбавки -> с надбавкой, доля макс. здоровья (ВЫН 5, Выживание):')
+    ghouls = [b for b in bands.values() if b.get('extra_hp')]
+    for level, dr, er, threat, pa in situations:
+        s, m = threat_scale(threat, pa), pa or 1.0
+        h = hp(level)
+        cells = []
+        for b in ghouls:
+            p = b['phys']
+            q = scale(level, p, b['floor_coef'], b['k_weight'])
+            base = engine('phys', p, solve_phys(p, q, s, PRE, dr, m), PRE, dr, m) * POST
+            extra = b['extra_hp'] * h * s / POST
+            y = solve_phys(p, q, s, PRE, dr, m, extra)
+            got = engine('phys', p, y, PRE, dr, m)
+            worst = max(worst, abs(got - (target(p, q, s, PRE, dr) + extra)) / got)
+            cells.append('%g: %.0f%%->%.0f%%' % (p - 15, 100 * base / h, 100 * got * POST / h))
+        where = ' СБ %.2f' % pa if pa else ''
+        print('  ур.%d DR %d угроза %d%s: %s' % (level, dr, threat, where, '; '.join(cells)))
+    print('обратная задача с надбавкой: макс. относительная ошибка %.2e' % worst)
+
+    print('\nЯд дутня/кровососа: доля макс. здоровья за одно отравление при сопротивлении яду:')
+    for level in (15, 50, 75):
+        h = hp(level)
+        total = 0.75 * h
+        print('  ур.%d (HP %d): %s' % (level, h, ', '.join('сопр.%d %.0f%%' % (r, 75 * poison_coef(total / 5, r))
+                                                          for r in (0, 10, 30, 60, 100))))
 
 
 if __name__ == '__main__':

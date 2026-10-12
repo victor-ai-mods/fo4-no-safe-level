@@ -41,6 +41,9 @@ AV_HEALTH = 0x2D4
 AV_DAMAGE_RESIST = 0x2E3
 AV_ENERGY_RESIST = 0x2EB
 AV_UNARMED_DAMAGE = 0x2DF
+AV_POISON_RESIST = 0x2E4
+RACE_BLOATFLY = 0x029463                        # их яд скрипт усиливает (NSL:Main, «Яд»)
+RACE_BLOODBUG = 0x02456D
 AV_HC_INCOMING = 0x84A
 AV_PA_DAMAGE_MULT = 0x1C87D2                    # PADamageMult: ванильный PowerArmorPerk множит на него урон
 GLOB_HC_SCALE_DAMAGE = 0x84C
@@ -205,7 +208,8 @@ def build(data):
                       ('HC_Rule_ScaleDamage', GLOB_HC_SCALE_DAMAGE),
                       ('NSL_ThreatLevel', FID_THREAT), ('NSL_Enabled', FID_ENABLED), ('NSL_Debug', FID_DEBUG),
                       ('NSL_HealthLevelCap', FID_HEALTH_CAP), ('NSL_HealthCapApplied', FID_HEALTH_APPLIED),
-                      ('NSL_ActorTypes', FID_ACTOR_TYPES)]:
+                      ('NSL_ActorTypes', FID_ACTOR_TYPES), ('PoisonResist', AV_POISON_RESIST),
+                      ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG)]:
         s.prop(name, PROP_OBJECT, fid)
     s.prop('BandAV', PROP_ARRAY_OBJECT, [t[0] for t in table])
     s.prop('BandKind', PROP_ARRAY_INT, [t[1] for t in table])
@@ -213,6 +217,8 @@ def build(data):
     s.prop('BandEnergy', PROP_ARRAY_FLOAT, [t[2]['energy'] for t in table])
     s.prop('BandFloorCoef', PROP_ARRAY_FLOAT, [t[2]['floor_coef'] for t in table])
     s.prop('BandKWeight', PROP_ARRAY_FLOAT, [t[2]['k_weight'] for t in table])
+    s.prop('BandExtraHP', PROP_ARRAY_FLOAT, [t[2].get('extra_hp', 0.0) if t[1] == KIND_PHYS else 0.0
+                                             for t in table])
     s.prop('BandName', PROP_ARRAY_STRING, [t[2]['name'] + ('_en' if t[1] == KIND_MIXED_ENERGY else '')
                                            for t in table])
     s.prop('KLevel', PROP_ARRAY_FLOAT, K_LEVELS)
