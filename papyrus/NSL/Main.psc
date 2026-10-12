@@ -59,6 +59,8 @@ ActorValue Property PoisonResist Auto Const Mandatory
 Race Property BloatflyRace Auto Const Mandatory
 Race Property BloodbugRace Auto Const Mandatory
 ActorValue Property NSL_PoisonRate Auto Const Mandatory
+GlobalVariable Property NSL_StrongGhouls Auto Const Mandatory   ; MCM: надбавка гулям
+GlobalVariable Property NSL_StrongPoison Auto Const Mandatory   ; MCM: яд дутня и кровососа
 Spell[] Property PoisonSpells Auto Const Mandatory
 MagicEffect[] Property PoisonEffects Auto Const Mandatory
 
@@ -118,6 +120,7 @@ Float LastPA
 Bool LastInPA
 Float LastMaxHP
 Float LastPost
+Float LastGhouls
 Actor LastPoisonAttacker
 Float LastPoisonTime
 Int NextPoisonSlot
@@ -185,11 +188,13 @@ Function Check()
     Bool inPA = Player.IsInPowerArmor()
     Float maxHP = MaxHealth()
     Float post = DifficultyPostMult()
+    Float ghouls = NSL_StrongGhouls.GetValue()
     If !Calculated || level != LastLevel || Math.abs(dr - LastDR) > 0.5 || Math.abs(er - LastER) > 0.5 \
             || threat != LastThreat || enabled != LastEnabled || pre != LastPre || pa != LastPA || inPA != LastInPA \
-            || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost
-        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post)
+            || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost || ghouls != LastGhouls
+        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post, ghouls >= 0.5)
         Calculated = true
+        LastGhouls = ghouls
         LastMaxHP = maxHP
         LastPost = post
         LastLevel = level
@@ -252,9 +257,9 @@ Float Function ThreatScale()
 EndFunction
 
 ; afPA — PADamageMult (движок умножает на него урон до брони), abInPA — игрок в силовой броне,
-; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони.
+; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони, abGhouls — надбавка гулям.
 Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEnabled, Float afPre, Float afPA, \
-        Bool abInPA, Float afMaxHP, Float afPost)
+        Bool abInPA, Float afMaxHP, Float afPost, Bool abGhouls)
     Int n = BandAV.Length
     Int i = 0
     If afEnabled < 0.5
@@ -274,6 +279,10 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
     If abInPA
         s *= afPA / PA_REFERENCE
     EndIf
+    Float extraScale = 0.0
+    If abGhouls
+        extraScale = afMaxHP * s / afPost
+    EndIf
     Float ph
     Float en
     Float total
@@ -291,7 +300,7 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
             q = Math.Min(Math.Max(kBand * total, BandFloorCoef[i] * floorDamage) / total, Q_MAX)
             kind = BandKind[i]
             If kind == KIND_PHYS || kind == KIND_MIXED
-                y = SolvePhys(ph, q, s, afPre, afDR, afPA, BandExtraHP[i] * afMaxHP * s / afPost)
+                y = SolvePhys(ph, q, s, afPre, afDR, afPA, BandExtraHP[i] * extraScale)
             ElseIf kind == KIND_ENERGY
                 y = SolveEnergy(en, q, s, afPre, afER, afPA)
             Else
@@ -573,7 +582,8 @@ EndFunction
 Function LogState()
     Log("state level=" + LastLevel + " DR=" + LastDR + " ER=" + LastER + " threat=" + LastThreat \
         + " enabled=" + LastEnabled + " pre=" + LastPre + " PA=" + LastInPA + " PADamageMult=" + LastPA \
-        + " K=" + KFor(LastLevel) + " maxHP=" + LastMaxHP + " post=" + LastPost)
+        + " K=" + KFor(LastLevel) + " maxHP=" + LastMaxHP + " post=" + LastPost + " ghouls=" + LastGhouls \
+        + " poison=" + NSL_StrongPoison.GetValue())
     Int i = 0
     String line = "bands"
     While i < BandAV.Length
@@ -592,7 +602,7 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
         bool abPowerAttack, bool abSneakAttack, bool abBashAttack, bool abHitBlocked, string asMaterialName)
     RegisterForHitEvent(Player)                      ; сразу: событие одноразовое, следующее попадание не потерять
     Actor attacker = akAggressor as Actor
-    If attacker && (akSource as Weapon) && NSL_Enabled.GetValue() >= 0.5
+    If attacker && (akSource as Weapon) && NSL_Enabled.GetValue() >= 0.5 && NSL_StrongPoison.GetValue() >= 0.5
         Race r = attacker.GetRace()
         If r == BloatflyRace || r == BloodbugRace
             AddPoison(attacker)

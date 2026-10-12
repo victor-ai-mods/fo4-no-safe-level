@@ -114,6 +114,8 @@ FID_AV_FIRST = 0x810
 # Яд дутня и кровососа (после полос: их AVIF идут с 0x810 подряд).
 FID_POISON_KEYWORD = BASE | 0x900
 FID_POISON_RATE = BASE | 0x901                       # AV: сила яда, HP/с минус 1 (EP 41, «Multiply 1 + AV Mult»)
+FID_STRONG_GHOULS = BASE | 0x902                     # GLOB, MCM: надбавка гулям (1 — вкл.)
+FID_STRONG_POISON = BASE | 0x903                     # GLOB, MCM: яд дутня и кровососа (1 — вкл.)
 FID_POISON_MGEF_FIRST = 0x910
 FID_POISON_SPEL_FIRST = 0x920
 POISON_SLOTS = 8                                     # одновременных отравлений: копии, чтобы складывались
@@ -274,7 +276,8 @@ def build(data):
                       ('NSL_HealthLevelCap', FID_HEALTH_CAP), ('NSL_HealthCapApplied', FID_HEALTH_APPLIED),
                       ('NSL_ActorTypes', FID_ACTOR_TYPES), ('PoisonResist', AV_POISON_RESIST),
                       ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG),
-                      ('NSL_PoisonRate', FID_POISON_RATE)]:
+                      ('NSL_PoisonRate', FID_POISON_RATE), ('NSL_StrongGhouls', FID_STRONG_GHOULS),
+                      ('NSL_StrongPoison', FID_STRONG_POISON)]:
         s.prop(name, PROP_OBJECT, fid)
     s.prop('PoisonSpells', PROP_ARRAY_OBJECT, [r.form_id for r in spells])
     s.prop('PoisonEffects', PROP_ARRAY_OBJECT, [r.form_id for r in mgefs])
@@ -297,7 +300,8 @@ def build(data):
     quest.add(b'ANAM', struct.pack('<I', 0))
 
     globs = [glob(FID_THREAT, 'NSL_ThreatLevel', 5.0), glob(FID_ENABLED, 'NSL_Enabled', 1.0),
-             glob(FID_DEBUG, 'NSL_Debug', 0.0), glob(FID_HEALTH_CAP, 'NSL_HealthLevelCap', 50.0)]
+             glob(FID_DEBUG, 'NSL_Debug', 0.0), glob(FID_HEALTH_CAP, 'NSL_HealthLevelCap', 50.0),
+             glob(FID_STRONG_GHOULS, 'NSL_StrongGhouls', 1.0), glob(FID_STRONG_POISON, 'NSL_StrongPoison', 1.0)]
     avifs.append(avif(FID_HEALTH_APPLIED, 'NSL_HealthCapApplied',
                       'No Safe Level: health removed from this enemy by the level cap'))
     avifs.append(avif(FID_POISON_RATE, 'NSL_PoisonRate',
@@ -316,7 +320,7 @@ def check(path, n_entries, n_avifs, next_av_end):
     assert plugin.masters == ['Fallout4.esm'], 'мастера: %r' % (plugin.masters,)
     sigs = (b'GLOB', b'KYWD', b'AVIF', b'FLST', b'MGEF', b'SPEL', b'PERK', b'QUST')
     counts = {sig.decode(): sum(1 for _ in plugin.records(sig)) for sig in sigs}
-    assert counts == {'GLOB': 4, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
+    assert counts == {'GLOB': 6, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
                       'SPEL': POISON_SLOTS, 'PERK': 1, 'QUST': 1}, counts
     ids = [r.local_id for sig in sigs for r in plugin.records(sig)]
     assert max(ids) < NEXT_OBJECT_ID, 'FormID за NEXT_OBJECT_ID'
