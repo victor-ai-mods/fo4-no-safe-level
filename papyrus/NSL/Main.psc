@@ -28,6 +28,12 @@ Scriptname NSL:Main extends Quest
 ; масштабирует, сопротивление яду гасит по формуле движка (Actor::CheckResistance ->
 ; CombatFormulas::CalcResistedPercentage, 1.10.163: (fPoisonDamageFactor · урон в секунду / сопр.)^exp,
 ; в пределах 0.01..0.85, при сопр. 0 — без изменений).
+; Урон наносит движок, плавно: своё заклинание (копия crPoisonEffect, 1 HP/с × 5 с, без сопротивления) из
+; PoisonSpells, сила — перк (EP 41 Mod Incoming Spell Magnitude, × (1 + NSL_PoisonRate)). Тики таймером
+; Papyrus были рывками: таймер 0.1 с в игре срабатывал раз в 0.15–0.4 с. Восемь копий заклинания — чтобы
+; отравления складывались (повторное то же заклинание обновило бы прежнее). Урон эффекта по игроку движок
+; умножает на fDiffMultHPToPC (Actor::DoDamage из ValueModifierEffect::ModifyActorValue), поэтому сила
+; делится на него; флагов сложности эффекта (0x80000/0x100000) у копии нет.
 ;
 ; Здоровье врагов. Движок даёт NPC здоровье = раса + запись NPC + fNPCHealthLevelBonus (5) · (уровень − 1)
 ; (Fallout4.exe 1.10.163, 0x1405BADF0; у игрока своя GMST fPCHealthLevelBonus). Если задан предел
@@ -52,6 +58,9 @@ FormList Property NSL_ActorTypes Auto Const Mandatory
 ActorValue Property PoisonResist Auto Const Mandatory
 Race Property BloatflyRace Auto Const Mandatory
 Race Property BloodbugRace Auto Const Mandatory
+ActorValue Property NSL_PoisonRate Auto Const Mandatory
+Spell[] Property PoisonSpells Auto Const Mandatory
+MagicEffect[] Property PoisonEffects Auto Const Mandatory
 
 ; Таблица полос (генерируется tools/gen_esp.py из data/bands.json).
 ActorValue[] Property BandAV Auto Const Mandatory
@@ -80,15 +89,15 @@ Float Property HP_REF_BASE = 105.0 AutoReadOnly     ; HP при ВЫН 5: 80 + 5
 Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
 Float Property POISON_SHARE = 0.75 AutoReadOnly     ; одно отравление дутня/кровососа — доля макс. здоровья
-Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда
-Float Property POISON_TICK = 0.1 AutoReadOnly       ; 0.5 с давали заметные рывки здоровья (в игре 2026-10-13)
+Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда; = длительность в EFIT NSL_PoisonSpell*
+Float Property POISON_BASE_MAGNITUDE = 1.0 AutoReadOnly   ; магнитуда в EFIT NSL_PoisonSpell*, HP/с
 Float Property POISON_DEDUP = 0.4 AutoReadOnly      ; одно попадание бывает двумя событиями OnHit (лог 2026-10-13)
 Float Property POISON_DAMAGE_FACTOR = 0.15 AutoReadOnly   ; fPoisonDamageFactor
 Float Property POISON_EXP = 0.365 AutoReadOnly            ; fPoisonArmorDmgReductionExp
 Float Property POISON_MIN_COEF = 0.01 AutoReadOnly        ; fPoisonMinDamageReduction
 Float Property POISON_MAX_COEF = 0.85 AutoReadOnly        ; fPoisonMaxDamageReduction
 Int Property TIMER_POLL = 0 AutoReadOnly
-Int Property TIMER_POISON = 1 AutoReadOnly
+Int Property TIMER_POISON_LOG = 1 AutoReadOnly         ; только отладка: здоровье раз в секунду, пока идёт яд
 Float Property SCAN_RADIUS = 10000.0 AutoReadOnly   ; ~ загруженная область снаружи (uGridsToLoad 5)
 String Property FAR_HARBOR = "DLCCoast.esm" AutoReadOnly
 Int Property FAR_HARBOR_CREATURES = 0x057760 AutoReadOnly   ; DLC03AchievementCreaturesKeyword: у рас краба-
@@ -111,11 +120,10 @@ Float LastMaxHP
 Float LastPost
 Actor LastPoisonAttacker
 Float LastPoisonTime
-Float DebugPoisonSecond
-Float DebugPoisonTotal
-Int DebugPoisonTicks
-Float[] PoisonPerTick                                ; отравления: урон за тик и сколько тиков осталось
-Int[] PoisonTicks
+Int NextPoisonSlot
+Bool DebugPoisonLogging
+Float DebugPoisonStartHP
+Float DebugPoisonStartTime
 Bool DebugOn
 Float LastHealth
 String[] LogLines
@@ -148,24 +156,17 @@ Function Setup()
     Scanning = false
     Calculated = false
     DebugOn = false
-    If !PoisonPerTick
-        PoisonPerTick = new Float[0]
-        PoisonTicks = new Int[0]
-    EndIf
     ; Попадания по игроку нужны всегда (яд), не только для отладки. Событие одноразовое — OnHit
     ; подписывается заново; подписка из сохранения снимается, чтобы не было двух (яд сработал бы дважды).
     UnregisterForHitEvent(Player)
     RegisterForHitEvent(Player)
     Check()
     StartTimer(POLL_INTERVAL, TIMER_POLL)
-    If PoisonTicks.Length > 0
-        StartTimer(POISON_TICK, TIMER_POISON)
-    EndIf
 EndFunction
 
 Event OnTimer(int aiTimerID)
-    If aiTimerID == TIMER_POISON
-        TickPoison()
+    If aiTimerID == TIMER_POISON_LOG
+        LogPoison()
         Return
     EndIf
     Check()
@@ -377,20 +378,56 @@ Function AddPoison(Actor akAttacker)
     EndIf
     LastPoisonAttacker = akAttacker
     LastPoisonTime = now
-    Float total = POISON_SHARE * MaxHealth() * ThreatScale()
+    Float rate = POISON_SHARE * MaxHealth() * ThreatScale() / POISON_DURATION
     Float resist = Player.GetValue(PoisonResist)
-    Float coef = PoisonCoef(total / POISON_DURATION, resist)
-    Int ticks = Math.Floor(POISON_DURATION / POISON_TICK + 0.5)
-    PoisonPerTick.Add(total * coef / ticks)
-    PoisonTicks.Add(ticks)
-    If PoisonTicks.Length == 1
-        StartTimer(POISON_TICK, TIMER_POISON)
-    EndIf
+    Float coef = PoisonCoef(rate, resist)
+    Float post = DifficultyPostMult()
+    Float magnitude = rate * coef / post                 ; движок умножит урон эффекта на fDiffMultHPToPC
+    Player.SetValue(NSL_PoisonRate, magnitude / POISON_BASE_MAGNITUDE - 1.0)
+    Int slot = FreePoisonSlot()
+    PoisonSpells[slot].Cast(akAttacker, Player)
     If DebugOn
-        Log("poison t=" + now + " " + akAttacker.GetActorBase() + " total=" + (total * coef) + " resist=" + resist + " coef=" \
-            + coef + " active=" + PoisonTicks.Length + " hp=" + Player.GetValue(Health) + "/" + MaxHealth())
+        Float hp = Player.GetValue(Health)
+        Log("poison t=" + now + " " + akAttacker.GetActorBase() + " slot=" + slot + " total=" \
+            + (rate * coef * POISON_DURATION) + " perSec=" + magnitude + " post=" + post + " resist=" + resist \
+            + " coef=" + coef + " hp=" + hp + "/" + MaxHealth())
         Flush()
+        If !DebugPoisonLogging
+            DebugPoisonLogging = true
+            DebugPoisonStartHP = hp
+            DebugPoisonStartTime = now
+            StartTimer(1.0, TIMER_POISON_LOG)
+        EndIf
     EndIf
+EndFunction
+
+; Слот заклинания без идущего отравления, по кругу; если заняты все — самый старый (обновится).
+Int Function FreePoisonSlot()
+    Int n = PoisonSpells.Length
+    Int k = 0
+    While k < n
+        Int slot = (NextPoisonSlot + k) % n
+        If !Player.HasMagicEffect(PoisonEffects[slot])
+            NextPoisonSlot = (slot + 1) % n
+            Return slot
+        EndIf
+        k += 1
+    EndWhile
+    Int oldest = NextPoisonSlot
+    NextPoisonSlot = (oldest + 1) % n
+    Return oldest
+EndFunction
+
+Int Function ActivePoisons()
+    Int active = 0
+    Int i = 0
+    While i < PoisonEffects.Length
+        If Player.HasMagicEffect(PoisonEffects[i])
+            active += 1
+        EndIf
+        i += 1
+    EndWhile
+    Return active
 EndFunction
 
 ; Доля урона эффекта, проходящая через сопротивление яду (afRate — урон в секунду, как магнитуда эффекта).
@@ -402,48 +439,20 @@ Float Function PoisonCoef(Float afRate, Float afResist)
     Return Math.Min(Math.Max(m, POISON_MIN_COEF), POISON_MAX_COEF)
 EndFunction
 
-Function TickPoison()
-    Float damage = 0.0
-    Int i = PoisonTicks.Length - 1
-    While i >= 0
-        damage += PoisonPerTick[i]
-        PoisonTicks[i] = PoisonTicks[i] - 1
-        If PoisonTicks[i] <= 0
-            PoisonTicks.Remove(i)
-            PoisonPerTick.Remove(i)
-        EndIf
-        i -= 1
-    EndWhile
-    If damage > 0.0 && !Player.IsDead()
-        Player.DamageValue(Health, damage)
-    EndIf
-    If PoisonTicks.Length > 0
-        StartTimer(POISON_TICK, TIMER_POISON)
-    EndIf
-    If DebugOn
-        LogPoisonTick(damage)
-    EndIf
-EndFunction
-
-; Отладка яда: строка раз в секунду и итог, когда все отравления кончились. Отсчёт урона попаданий (LastHealth)
-; сдвигается на урон яда, чтобы dmg в строке hit был уроном самого удара.
-Function LogPoisonTick(Float afDamage)
-    Float current = Player.GetValue(Health)
-    LastHealth = current
-    DebugPoisonSecond += afDamage
-    DebugPoisonTotal += afDamage
-    DebugPoisonTicks += 1
-    If PoisonTicks.Length == 0
-        Log("poison over t=" + Utility.GetCurrentRealTime() + " applied=" + DebugPoisonTotal + " ticks=" \
-            + DebugPoisonTicks + " hp=" + current + "/" + MaxHealth())
-        DebugPoisonSecond = 0.0
-        DebugPoisonTotal = 0.0
-        DebugPoisonTicks = 0
+; Отладка: раз в секунду, пока идёт яд, — сколько здоровья ушло с начала отравления (стоять под ядом без других
+; попаданий, тогда это урон яда).
+Function LogPoison()
+    Int active = ActivePoisons()
+    Float hp = Player.GetValue(Health)
+    Float t = Utility.GetCurrentRealTime() - DebugPoisonStartTime
+    If active > 0 && DebugOn
+        Log("poison tick t=" + t + " active=" + active + " hp=" + hp + "/" + MaxHealth() + " lost=" \
+            + (DebugPoisonStartHP - hp))
         Flush()
-    ElseIf DebugPoisonTicks % 10 == 0
-        Log("poison tick t=" + Utility.GetCurrentRealTime() + " last1s=" + DebugPoisonSecond + " active=" \
-            + PoisonTicks.Length + " hp=" + current + "/" + MaxHealth())
-        DebugPoisonSecond = 0.0
+        StartTimer(1.0, TIMER_POISON_LOG)
+    Else
+        DebugPoisonLogging = false
+        Log("poison over t=" + t + " lost=" + (DebugPoisonStartHP - hp) + " hp=" + hp + "/" + MaxHealth())
         Flush()
     EndIf
 EndFunction
@@ -600,7 +609,7 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
     Log("hit t=" + Utility.GetCurrentRealTime() + " " + who + " src=" + akSource + " proj=" + akProjectile + " dmg=" + (LastHealth - current) \
         + " DR=" + Player.GetValue(DamageResist) + " ER=" + Player.GetValue(EnergyResist) \
         + " power=" + abPowerAttack + " bash=" + abBashAttack + " blocked=" + abHitBlocked + " hp=" + current + "/" \
-        + MaxHealth() + " poisons=" + PoisonTicks.Length)
+        + MaxHealth() + " poisons=" + ActivePoisons())
     LastHealth = current
     Flush()
 EndEvent

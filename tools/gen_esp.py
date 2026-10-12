@@ -44,6 +44,20 @@ AV_UNARMED_DAMAGE = 0x2DF
 AV_POISON_RESIST = 0x2E4
 RACE_BLOATFLY = 0x029463                        # их яд скрипт усиливает (NSL:Main, «Яд»)
 RACE_BLOODBUG = 0x02456D
+KW_DAMAGE_TYPE_POISON = 0x04B25B
+EQUP_EITHER_HAND = 0x013F44
+# DATA ванильного crPoisonEffect (0x1FE6A2): ValueMod Health, Hostile|Detrimental|FX Persist|No Death Dispel,
+# сопротивление PoisonResist, ядовитый hit shader. Своя копия — без сопротивления (его считает скрипт),
+# с No Hit Event и доставкой Target Actor (Spell.Cast из скрипта).
+CR_POISON_DATA = bytes.fromhex(
+    '05100010000000000000000000000000e402000000000000000000000000000023f1060000000000000000000000000000000000'
+    '00000000000000000000000000000000d40200000000000000000000010000000100000000000000000000000000000000000000'
+    '00000000000000000000803f000000000000000000000000000000000000000000000000010000000000000000000000')
+assert len(CR_POISON_DATA) == 152
+MGEF_NO_HIT_EVENT = 0x10
+DELIVERY_TARGET_ACTOR = 3
+CAST_FIRE_AND_FORGET = 1
+SPIT_MANUAL_COST, SPIT_IGNORE_RESISTANCE, SPIT_NO_ABSORB = 0x1, 0x100000, 0x200000
 AV_HC_INCOMING = 0x84A
 AV_PA_DAMAGE_MULT = 0x1C87D2                    # PADamageMult: ванильный PowerArmorPerk множит на него урон
 GLOB_HC_SCALE_DAMAGE = 0x84C
@@ -68,11 +82,13 @@ KEYWORDS = {
 # --- точки, функции, условия (wbDefinitionsFO4.pas; вкладки EP 36: 0 владелец, 1 атакующий, 2 оружие) --
 EP_INCOMING_WEAPON = 36
 EP_TYPED_INCOMING = 94
-TABS = {EP_INCOMING_WEAPON: 3, EP_TYPED_INCOMING: 4}
+EP_INCOMING_SPELL_MAGNITUDE = 41                # вкладки: 0 владелец, 1 заклинание (как PowerArmorRadResistPerk)
+TABS = {EP_INCOMING_WEAPON: 3, EP_TYPED_INCOMING: 4, EP_INCOMING_SPELL_MAGNITUDE: 2}
 FN_MUL_1_PLUS_AV_MULT = 14
 EPFT_AVIF = 8
 CF_GET_AV, CF_GET_IS_ID, CF_IS_WEAPON_IN_LIST = 14, 72, 398
 CF_HAS_KEYWORD, CF_EP_IS_DAMAGE_TYPE = 560, 736
+CF_EP_MAGIC_SPELL_HAS_KEYWORD = 693
 OP_EQ, OP_NE, OP_GE, OP_LT = 0, 1, 3, 4
 FLAG_OR = 0x01
 
@@ -95,6 +111,13 @@ FID_HEALTH_CAP = BASE | 0x806
 FID_HEALTH_APPLIED = BASE | 0x807
 FID_ACTOR_TYPES = BASE | 0x808
 FID_AV_FIRST = 0x810
+# Яд дутня и кровососа (после полос: их AVIF идут с 0x810 подряд).
+FID_POISON_KEYWORD = BASE | 0x900
+FID_POISON_RATE = BASE | 0x901                       # AV: сила яда, HP/с минус 1 (EP 41, «Multiply 1 + AV Mult»)
+FID_POISON_MGEF_FIRST = 0x910
+FID_POISON_SPEL_FIRST = 0x920
+POISON_SLOTS = 8                                     # одновременных отравлений: копии, чтобы складывались
+NEXT_OBJECT_ID = 0x930
 
 
 def ctda(func, comp, param1=0, op=OP_EQ, flags=0):
@@ -141,6 +164,42 @@ def add_entry(perk, entry_id, ep, av_fid, tabs):
     perk.add(b'EPFB', struct.pack('<H', entry_id))
     perk.add(b'EPFD', struct.pack('<If', av_fid, 1.0))
     perk.add(b'PRKF', b'')
+
+
+def poison_records():
+    """Ключевое слово, 8 эффектов-копий crPoisonEffect и 8 заклинаний: каждое отравление — свой слот, иначе
+    повторное заклинание того же врага обновило бы прежнее вместо того, чтобы сложиться."""
+    kw = Record(b'KYWD', FID_POISON_KEYWORD, 'NSL_PoisonKeyword')
+    kw.add(b'CNAM', struct.pack('<I', 0x00FFFFFF))
+    kw.add(b'TNAM', struct.pack('<I', 0))
+    mgefs, spells = [], []
+    for i in range(POISON_SLOTS):
+        data = bytearray(CR_POISON_DATA)
+        flags = struct.unpack_from('<I', data, 0)[0] | MGEF_NO_HIT_EVENT
+        struct.pack_into('<I', data, 0, flags)
+        struct.pack_into('<I', data, 16, 0)                          # сопротивление — нет
+        struct.pack_into('<I', data, 84, DELIVERY_TARGET_ACTOR)
+        m = Record(b'MGEF', BASE | (FID_POISON_MGEF_FIRST + i), 'NSL_PoisonEffect%d' % (i + 1))
+        m.add(b'FULL', zstring('Poison'))
+        m.add(b'KSIZ', struct.pack('<I', 2))
+        m.add(b'KWDA', struct.pack('<II', KW_DAMAGE_TYPE_POISON, FID_POISON_KEYWORD))
+        m.add(b'DATA', bytes(data))
+        m.add(b'SNDD', b'')
+        m.add(b'DNAM', zstring(''))
+        mgefs.append(m)
+        s = Record(b'SPEL', BASE | (FID_POISON_SPEL_FIRST + i), 'NSL_PoisonSpell%d' % (i + 1))
+        s.add(b'OBND', b'\x00' * 12)
+        s.add(b'FULL', zstring('Poison'))
+        s.add(b'KSIZ', struct.pack('<I', 1))
+        s.add(b'KWDA', struct.pack('<I', FID_POISON_KEYWORD))
+        s.add(b'ETYP', struct.pack('<I', EQUP_EITHER_HAND))
+        s.add(b'DESC', zstring(''))
+        s.add(b'SPIT', struct.pack('<IIIfIIffI', 0, SPIT_MANUAL_COST | SPIT_IGNORE_RESISTANCE | SPIT_NO_ABSORB, 0,
+                                   0.0, CAST_FIRE_AND_FORGET, DELIVERY_TARGET_ACTOR, 0.0, 0.0, 0))
+        s.add(b'EFID', struct.pack('<I', m.form_id))
+        s.add(b'EFIT', struct.pack('<fII', 1.0, 0, 5))                # 1 HP/с × 5 с; силу задаёт перк
+        spells.append(s)
+    return kw, mgefs, spells
 
 
 def fallback_conditions(groups):
@@ -200,6 +259,11 @@ def build(data):
                       {1: attacker, 2: weapon, 3: [ctda(CF_EP_IS_DAMAGE_TYPE, 1.0, DT_ENERGY)]})
             table.append((av_en, KIND_MIXED_ENERGY, b))
 
+    # Яд: сила своих эффектов яда = 1 HP/с × (1 + NSL_PoisonRate), значение выставляет скрипт перед Cast.
+    kw, mgefs, spells = poison_records()
+    add_entry(perk, len(table), EP_INCOMING_SPELL_MAGNITUDE, FID_POISON_RATE,
+              {1: [ctda(CF_EP_MAGIC_SPELL_HAS_KEYWORD, 1.0, FID_POISON_KEYWORD)]})
+
     quest = Record(b'QUST', FID_QUEST, 'NSL_Quest')
     s = Script(SCRIPT_MAIN)
     for name, fid in [('NSL_Perk', FID_PERK), ('Health', AV_HEALTH), ('DamageResist', AV_DAMAGE_RESIST),
@@ -209,8 +273,11 @@ def build(data):
                       ('NSL_ThreatLevel', FID_THREAT), ('NSL_Enabled', FID_ENABLED), ('NSL_Debug', FID_DEBUG),
                       ('NSL_HealthLevelCap', FID_HEALTH_CAP), ('NSL_HealthCapApplied', FID_HEALTH_APPLIED),
                       ('NSL_ActorTypes', FID_ACTOR_TYPES), ('PoisonResist', AV_POISON_RESIST),
-                      ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG)]:
+                      ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG),
+                      ('NSL_PoisonRate', FID_POISON_RATE)]:
         s.prop(name, PROP_OBJECT, fid)
+    s.prop('PoisonSpells', PROP_ARRAY_OBJECT, [r.form_id for r in spells])
+    s.prop('PoisonEffects', PROP_ARRAY_OBJECT, [r.form_id for r in mgefs])
     s.prop('BandAV', PROP_ARRAY_OBJECT, [t[0] for t in table])
     s.prop('BandKind', PROP_ARRAY_INT, [t[1] for t in table])
     s.prop('BandPhys', PROP_ARRAY_FLOAT, [t[2]['phys'] for t in table])
@@ -233,22 +300,27 @@ def build(data):
              glob(FID_DEBUG, 'NSL_Debug', 0.0), glob(FID_HEALTH_CAP, 'NSL_HealthLevelCap', 50.0)]
     avifs.append(avif(FID_HEALTH_APPLIED, 'NSL_HealthCapApplied',
                       'No Safe Level: health removed from this enemy by the level cap'))
+    avifs.append(avif(FID_POISON_RATE, 'NSL_PoisonRate',
+                      'No Safe Level: bloatfly/bloodbug poison strength (HP per second minus 1)'))
     actor_types = Record(b'FLST', FID_ACTOR_TYPES, 'NSL_ActorTypes')
     for fid in ACTOR_TYPE_KEYWORDS.values():
         actor_types.add(b'LNAM', struct.pack('<I', fid))
-    groups = [(b'GLOB', globs), (b'AVIF', avifs), (b'FLST', [actor_types]), (b'PERK', [perk]),
-              (b'QUST', [quest])]
+    groups = [(b'GLOB', globs), (b'KYWD', [kw]), (b'AVIF', avifs), (b'FLST', [actor_types]), (b'MGEF', mgefs),
+              (b'SPEL', spells), (b'PERK', [perk]), (b'QUST', [quest])]
     return groups, next_av, table
 
 
-def check(path, n_entries, n_avifs):
+def check(path, n_entries, n_avifs, next_av_end):
     from esm import Plugin
     plugin = Plugin(path)
     assert plugin.masters == ['Fallout4.esm'], 'мастера: %r' % (plugin.masters,)
-    counts = {sig.decode(): sum(1 for _ in plugin.records(sig))
-              for sig in (b'GLOB', b'AVIF', b'FLST', b'PERK', b'QUST')}
-    assert counts == {'GLOB': 4, 'AVIF': n_avifs, 'FLST': 1, 'PERK': 1, 'QUST': 1}, counts
-    ids = [r.local_id for sig in (b'GLOB', b'AVIF', b'FLST', b'PERK', b'QUST') for r in plugin.records(sig)]
+    sigs = (b'GLOB', b'KYWD', b'AVIF', b'FLST', b'MGEF', b'SPEL', b'PERK', b'QUST')
+    counts = {sig.decode(): sum(1 for _ in plugin.records(sig)) for sig in sigs}
+    assert counts == {'GLOB': 4, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
+                      'SPEL': POISON_SLOTS, 'PERK': 1, 'QUST': 1}, counts
+    ids = [r.local_id for sig in sigs for r in plugin.records(sig)]
+    assert max(ids) < NEXT_OBJECT_ID, 'FormID за NEXT_OBJECT_ID'
+    assert next_av_end <= FID_POISON_KEYWORD & 0xFFF, 'AVIF полос налезли на FormID яда'
     assert FID_KNOWN & 0xFFFFFF not in ids, 'FormID 0x805 занят снова (был FLST до 1.0.1)'
     assert len(ids) == len(set(ids)), 'повторяющиеся FormID'
     perk = next(plugin.records(b'PERK'))
@@ -266,11 +338,11 @@ def main():
     assert next_av <= 0xFFF, 'FormID вышли за диапазон ESL'
     out_path = os.path.join(ROOT, 'build', PLUGIN_NAME)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    blob = build_plugin(['Fallout4.esm'], groups, next_av, flags=TES4_LIGHT)
+    blob = build_plugin(['Fallout4.esm'], groups, NEXT_OBJECT_ID, flags=TES4_LIGHT)
     with open(out_path, 'wb') as f:
         f.write(blob)
     print('%s: %d байт, записей перка %d' % (out_path, len(blob), len(table)))
-    check(out_path, len(table), len(table) + 1)
+    check(out_path, len(table) + 1, len(table) + 2, next_av)      # + запись яда; + NSL_HealthCapApplied, NSL_PoisonRate
 
 
 if __name__ == '__main__':
