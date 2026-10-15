@@ -5,6 +5,7 @@ become a walking tank: enemies barely scratch you. With this mod armor damage re
 25%, and enemy damage gets correction multipliers, so a fight at level 50 feels like Corvega at level 4.
 MCM settings: **Threat level** 1-10 (5 is the intended balance, tuned for Survival) and **Remove +5 enemy
 health per level above level** 0-100 (default 50, 0 = off): high-level enemies stop being bullet sponges.
+Creatures (1.3.0): **Stronger feral ghouls** and **Stronger bloatfly and bloodbug poison**, both on by default.
 
 Download: [Nexus Mods](https://www.nexusmods.com/fallout4/mods/109500).
 
@@ -32,6 +33,18 @@ in full: the design notes are in Russian (`ANALYSIS.md`, `PLAN.md`), the details
   `PADamageMult`; every intact piece of vanilla power armor lowers it by 0.05 (`EnchPA_ReducePADamageMult`),
   a full suit gives 0.7. The script compensates exactly 0.7: a full suit protects like ordinary armor with
   the same DR, every broken piece adds damage (x `PADamageMult` / 0.7).
+- **Feral ghouls** (1.3.0, `NSL_StrongGhouls`): the bite's target gets a share of the player's max health on
+  top - 0.2 for the weakest variant up to 0.5 for the strongest, linear in `UnarmedDamage`. Armor doesn't
+  reduce it.
+- **Bloatfly and bloodbug poison** (1.3.0, `NSL_StrongPoison`): every hit adds a poisoning of 50% of max
+  health over 5 s (x Threat level, x the share that gets through poison resistance by the engine formula).
+  The engine applies it smoothly: eight copies of the vanilla `crPoisonEffect` (1 HP/s x 5 s, so poisonings
+  stack), strength set by an EP 41 "Mod Incoming Spell Magnitude" entry on the hidden perk. The vanilla
+  poison stays.
+- **Mirelurk hatchlings** (1.3.0) are radroaches with the vanilla perk `crMirelurkSpawnDamage50` (attack
+  damage x5), so on top of the mod's roach multiplier a bite took half your health. The plugin overrides that
+  perk: the x5 applies only when the target is not the player (companions and settlers are bitten as in
+  vanilla).
 - **Enemy health.** The engine gives an NPC health = race health + the NPC record's health +
   `fNPCHealthLevelBonus` (5) x (level - 1) (found in `Fallout4.exe` 1.10.163, function `0x1405BADF0`; confirmed
   in game: a level 68 survivalist raider has 40 + 350 + 5 x 67 = 725). Enemy variants are fixed-level
@@ -48,7 +61,8 @@ in full: the design notes are in Russian (`ANALYSIS.md`, `PLAN.md`), the details
 
 ## Requirements
 
-- None beyond the base game. The plugin's only master is `Fallout4.esm`; no DLC required.
+- None beyond the base game. The plugin's only master is `Fallout4.esm`; no DLC required. The only vanilla
+  record it overrides is the perk `crMirelurkSpawnDamage50` (Mirelurk hatchlings).
 - Optional: Mod Configuration Menu (needs F4SE) for the Threat level slider; without it the level is 5
   (`set NSL_ThreatLevel to N` in the console) and the health cap is 50 (`set NSL_HealthLevelCap to N`).
 - Optional: Garden of Eden Papyrus Script Extender, only for the debug log (`set NSL_Debug to 1`).
