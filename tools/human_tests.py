@@ -33,14 +33,22 @@ OWN_GEAR = [
     ('Синт (слабый)', 'human_gun', 0x00063EA0), ('Синт (сильный)', 'human_gun', 0x001A03F9),
     ('Охотник Института', 'human_gun', 0x0020AEE8), ('Триггермен', 'human_gun', 0x000D3FD1),
     ('Супермутант-камикадзе', 'human_melee', 0x0010C64D), ('Детёныш болотника', 'human_melee', 0x0016962D),
-    ('Солдат Братства', 'human_gun', 0x0021DDB7), ('Дети Атома', 'human_gun', 0x00213F53),
+    ('Солдат Братства', 'human_gun', 0x0021DDB7),
 ]
+# Огонь и радиация (замер — enemy_test.py rads, поле rads): своё снаряжение.
+OWN_GEAR += [('Кованый с огнемётом', 'fire', 0x0013104B), ('Кованый, главарь', 'fire', 0x00215CD2)]
+OWN_GEAR += [('Мистер Помощник с огнемётом', 'fire', 0x06032903), ('Мистер Помощник', 'fire', 0x00157C5F),
+             ('Мистер Храбрец', 'fire', 0x00146CE1), ('Протектрон-пожарный', 'fire', 0x001E61E0)]
+OWN_GEAR += [('Дети Атома %d' % n, 'rad', fid) for n, fid in ((1, 0x001BBCBB), (2, 0x001BBCBE), (3, 0x001BBCBF),
+                                                              (4, 0x001BBCC0), (5, 0x00213F53))]
+OWN_GEAR += [('Дети Атома, Far Harbor', 'rad', 0x0304FF6E)]
+FIRE, RAD = ['Flamer', 'Cryolator'], ['GammaGun', 'DLC03_RadiumRifle']
 MELEE = ['Switchblade', 'Knife', 'LeadPipe', 'Baton', 'TireIron', 'PipeWrench', 'Machete', 'Board', 'BaseballBat',
          'PoolCue', 'ChineseOfficerSword', 'Ripper', 'Shishkebab', 'Sledgehammer', 'SuperSledge', 'PowerFist',
          'DLC03_MeatHook', 'DLC03_PoleHook', 'DLC04_DisciplesBlade']
 GUNS = ['PipeGun', 'PipeRevolver', 'PipeBoltAction', '10mm', 'HuntingRifle', 'CombatRifle', 'AssaultRifle',
         'CombatShotgun', 'DoubleBarrelShotgun', 'SubmachineGun', '44', 'LaserGun', 'InstituteLaserGun', 'PlasmaGun',
-        'GammaGun', 'Minigun', 'GatlingLaser', 'RailwayRifle', 'DLC03_LeverGun', 'DLC03_RadiumRifle',
+        'Minigun', 'GatlingLaser', 'RailwayRifle', 'DLC03_LeverGun',
         'DLC04_HandMadeGun']
 
 
@@ -58,12 +66,12 @@ def main():
 
     def add(key, title, group, base, weapon=0, ammo=0):
         out.append({'key': key, 'title': title, 'group': group, 'base': base, 'weapon': weapon, 'ammo': ammo,
-                    'dist': 450.0 if 'melee' in group else 900.0, 'av': 0.0, 'race': None,
+                    'dist': 450.0 if 'melee' in group else 300.0 if group == 'fire' else 900.0, 'av': 0.0, 'race': None,
                     'mid': group != 'weapon_melee' or key in ('w_Machete', 'w_Ripper', 'w_Sledgehammer', 'w_PowerFist')})
 
     for title, group, base in OWN_GEAR:
         add('own_%08X' % base, title, group, base)
-    for group, names in (('weapon_melee', MELEE), ('weapon_gun', GUNS)):
+    for group, names in (('weapon_melee', MELEE), ('weapon_gun', GUNS), ('fire', FIRE), ('rad', RAD)):
         for edid in names:
             if edid not in weapons:
                 print('нет оружия', edid)

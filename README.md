@@ -52,6 +52,13 @@ in full: the design notes are in Russian (`ANALYSIS.md`, `PLAN.md`), the details
   The engine applies it smoothly: eight copies of the vanilla `crPoisonEffect` (1 HP/s x 5 s, so poisonings
   stack), strength set by an EP 41 "Mod Incoming Spell Magnitude" entry on the hidden perk. The vanilla
   poison stays.
+- **Weapon radiation** (1.4.1): the radiation of the gamma gun (100-150 rads) and the radium rifle (50) is an
+  enchantment (`DamageRadiationGammaGun`), not weapon damage, so the damage bands do not see it. In game it is
+  `magnitude x coef(magnitude, RadResistExposure) x PARadResistMult`, and an intact suit of power armor left 0.4% of
+  health per shot. An EP 41 entry on the effect's `GammaGunKeyword` brings a gamma gun shot to about 10% of max
+  health in rads in any armor. Water, storms, food and radioactive places are not affected; the Hazmat Suit still
+  blocks almost all of it.
+- **Flamers** (1.4.1): a flame hit took 2% of health in power armor; now about 6%.
 - **Mirelurk hatchlings** (1.3.0) are radroaches with the vanilla perk `crMirelurkSpawnDamage50` (attack
   damage x5), so on top of the mod's roach multiplier a bite took half your health. The plugin overrides that
   perk: the x5 applies only when the target is not the player (companions and settlers are bitten as in

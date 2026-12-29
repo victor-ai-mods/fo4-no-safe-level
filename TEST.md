@@ -31,12 +31,15 @@ python tools/make_test_profile.py             # профиль, мод MO2, ко
 python ..\fo4-remote-input\tools\launch.py dev --profile "NSL Test" --load
 python tools/enemy_test.py start              # парковка кинотеатра «Звёздный свет», подготовка
 python tools/enemy_test.py run ИМЯ --window 10 [--mid] [--group G] [--only СТРОКА]      # ~22 с на врага
+python tools/enemy_test.py rads               # включить радиацию — перед --group rad (Дети Атома, гамма-пушка)
 python tools/enemy_test.py show БЫЛО СТАЛО
 python tools/enemy_test.py undress            # выйти из силовой брони и убрать каркас (E в фоне не срабатывает)
 bash tools/enemy_loop.sh ИМЯ ЛОГ -- g:melee   # длинный прогон, сам перезапускает игру, если она закрылась
 ```
 
 - Игроку даётся +20000 здоровья, настоящий максимум передаётся в `NSL:Main` (`TestMaxHP`), доли считаются от него.
+- Радиация на время прогона отключена (защита +100000): единица радиации снимает 0.1% максимума, а он с запасом. После
+  `rads` она включена, здоровье держится на 10000 ниже потолка, и лог пишет урон и радиацию раздельно.
 - Износ силовой брони на время теста выключен (`fPowerArmorPCArmorDamageMultiplier` = 0): иначе за десяток врагов DR
   падает вдвое.
 - Застрявший в сохранении ванильный `DLC01_TrackSystemTrack.OnUnload` тормозит все скрипты; из копии сохранения его

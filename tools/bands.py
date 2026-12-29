@@ -81,6 +81,8 @@ RANGED_SHARE = {
     'InstituteLaserGun': 0.07, 'SentryBotLeftMinigun': 0.05, 'SentryBotRightMinigun': 0.05,
     'Protectron01LeftArmLaserGun': 0.08, 'Protectron01RightArmLaserGun': 0.08, 'Protectron01LeftArmLaserGunBlue': 0.08,
     'Protectron02RightArmLaserGun': 0.08, 'Protectron02HeadLaser': 0.08,
+    # Кованые: без доли 2% здоровья за попадание пламени, 3 попадания в секунду — огонь не чувствовался (2026-12-30).
+    'Flamer': 0.055,
 }
 # Силовые удары с множителем в данных расы (RACE ATKD: ×1.5–2), у остальных существ они без множителя.
 POWER_ATTACK_WEAPONS = {'UnarmedDeathclaw', 'UnarmedDogmeat', 'UnarmedMutantHound', 'UnarmedGorilla', 'UnarmedHuman',
@@ -99,7 +101,9 @@ def is_creature(w):
     if w['edid'] in CREATURE_RANGED:
         return True
     return 'WeaponTypeUnarmed' in w['keywords'] and w['edid'] not in HUMAN_UNARMED
-# Огнемёты роботов без ключевого слова огнемёта: урон оружия условный, настоящий — от заклинания.
+# Огнемёты роботов без ключевого слова огнемёта не усиливаются: урон в записи не настоящий. У «Мистера Помощника» там 1, а в
+# игре на ур. 117 около 19 (6.4 HP при ER 1065): с единицей множитель выходил ×350 и робот сжигал за секунду, с 19 на средних
+# уровнях пламя снимало бы 14% за попадание (проба 2026-12-30). Механизм не найден, как у дутня.
 ROBOT_FLAMER = re.compile(r'(?i)flamer')
 MIN_HIT, MAX_HIT = 3.0, 400.0
 

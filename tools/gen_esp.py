@@ -48,6 +48,11 @@ AV_POISON_RESIST = 0x2E4
 RACE_BLOATFLY = 0x029463                        # их яд скрипт усиливает (NSL:Main, «Яд»)
 RACE_BLOODBUG = 0x02456D
 KW_DAMAGE_TYPE_POISON = 0x04B25B
+AV_RAD_RESIST = 0x2EA                           # RadResistExposure
+AV_PA_RAD_MULT = 0x203A3A                       # PARadResistMult: 1 − 0.14 за каждую целую часть силовой брони
+# Только у эффекта DamageRadiationGammaGun: гамма-пушка, радиевый карабин, легендарное «облучённое» оружие. Радиация воды,
+# бурь, мест и еды — другие эффекты, их запись перка не касается.
+KW_GAMMA_GUN = 0x2466E5
 EQUP_EITHER_HAND = 0x013F44
 HATCHLING_PERK = 0x16962E                       # crMirelurkSpawnDamage50, переопределяется
 # DATA ванильного crPoisonEffect (0x1FE6A2): ValueMod Health, Hostile|Detrimental|FX Persist|No Death Dispel,
@@ -133,8 +138,9 @@ FID_POISON_RATE = BASE | 0x901                       # AV: сила яда, HP/�
 FID_RETIRED = (0x902, 0x903)                         # были GLOB-переключатели MCM в 1.3.0, не занимать
 FID_POISON_MGEF_FIRST = 0x910
 FID_POISON_SPEL_FIRST = 0x920
+FID_RAD_BOOST = BASE | 0x930                         # AV: во сколько раз усилена радиация оружия, минус 1 (EP 41)
 POISON_SLOTS = 8                                     # одновременных отравлений: копии, чтобы складывались
-NEXT_OBJECT_ID = 0x930
+NEXT_OBJECT_ID = 0x931
 
 
 def ctda(func, comp, param1=0, op=OP_EQ, flags=0):
@@ -335,6 +341,9 @@ def build(data):
     kw, mgefs, spells = poison_records()
     add_entry(perk, len(table) + 1, EP_INCOMING_SPELL_MAGNITUDE, FID_POISON_RATE,
               {1: [ctda(CF_EP_MAGIC_SPELL_HAS_KEYWORD, 1.0, FID_POISON_KEYWORD)]})
+    # Радиация оружия: зачарование с эффектом DamageRadiationGammaGun, перк на урон оружия его не видит.
+    add_entry(perk, len(table) + 2, EP_INCOMING_SPELL_MAGNITUDE, FID_RAD_BOOST,
+              {1: [ctda(CF_EP_MAGIC_SPELL_HAS_KEYWORD, 1.0, KW_GAMMA_GUN)]})
 
     quest = Record(b'QUST', FID_QUEST, 'NSL_Quest')
     s = Script(SCRIPT_MAIN)
@@ -346,7 +355,8 @@ def build(data):
                       ('NSL_HealthLevelCap', FID_HEALTH_CAP), ('NSL_HealthCapApplied', FID_HEALTH_APPLIED),
                       ('NSL_ActorTypes', FID_ACTOR_TYPES), ('PoisonResist', AV_POISON_RESIST),
                       ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG),
-                      ('NSL_PoisonRate', FID_POISON_RATE)]:
+                      ('NSL_PoisonRate', FID_POISON_RATE), ('RadResistExposure', AV_RAD_RESIST),
+                      ('PARadResistMult', AV_PA_RAD_MULT), ('NSL_RadBoost', FID_RAD_BOOST)]:
         s.prop(name, PROP_OBJECT, fid)
     s.prop('PoisonSpells', PROP_ARRAY_OBJECT, [r.form_id for r in spells])
     s.prop('PoisonEffects', PROP_ARRAY_OBJECT, [r.form_id for r in mgefs])
@@ -373,6 +383,7 @@ def build(data):
                       'No Safe Level: health removed from this enemy by the level cap'))
     avifs.append(avif(FID_POISON_RATE, 'NSL_PoisonRate',
                       'No Safe Level: bloatfly/bloodbug poison strength (HP per second minus 1)'))
+    avifs.append(avif(FID_RAD_BOOST, 'NSL_RadBoost', 'No Safe Level: weapon radiation multiplier minus 1'))
     actor_types = Record(b'FLST', FID_ACTOR_TYPES, 'NSL_ActorTypes')
     for fid in ACTOR_TYPE_KEYWORDS.values():
         actor_types.add(b'LNAM', struct.pack('<I', fid))
@@ -414,7 +425,8 @@ def main():
     with open(out_path, 'wb') as f:
         f.write(blob)
     print('%s: %d байт, записей перка %d' % (out_path, len(blob), len(table)))
-    check(out_path, len(table) + 2, len(table) + 2, next_av)      # + силовой удар и яд; + NSL_HealthCapApplied, NSL_PoisonRate
+    # + силовой удар, яд, радиация; + NSL_HealthCapApplied, NSL_PoisonRate, NSL_RadBoost
+    check(out_path, len(table) + 3, len(table) + 3, next_av)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ NSL_EnemyTest из NoSafeLevel_Test.esp. Повторный запуск про�
                                                            загрузить сохранение заново)
     python tools/enemy_test.py run ИМЯ [--group G] [--only СТРОКА] [--limit СЕК]
                                                            прогнать список -> data/runs/ИМЯ.json
+    python tools/enemy_test.py rads                        включить радиацию (для --group rad), после start
     python tools/enemy_test.py show ИМЯ [ИМЯ2]             таблица (два имени — было и стало)
 """
 
@@ -30,6 +31,7 @@ INDEX = {'Fallout4.esm': 0, 'DLCRobot.esm': 1, 'DLCworkshop01.esm': 2, 'DLCCoast
          'DLCworkshop03.esm': 5, 'DLCNukaWorld.esm': 6}
 CELL = 'coc StarlightDriveInExt'                  # парковка кинотеатра «Звёздный свет»: ровно, просторно, есть навмеш
 WINDOW = 12.0
+HP_BUFFER = 20000.0                              # NSL:EnemyTest.HP_BUFFER
 MELEE, RANGED = 450.0, 900.0
 
 # --- список врагов -----------------------------------------------------------------------------
@@ -132,9 +134,9 @@ def parse(lines):
     if end is None:
         return {'error': '; '.join(lines)[:300]}
     hits = [{'t': field(ln, 't'), 'own': field(ln, 'own'), 'dmg': field(ln, 'dmg'), 'power': field(ln, 'power'),
-             'src': re.search(r'src=(.*?) proj=', ln).group(1)} for ln in lines if ln.startswith('hit ')]
+             'rad': field(ln, 'rad'), 'src': re.search(r'src=(.*?) proj=', ln).group(1)} for ln in lines if ln.startswith('hit ')]
     out = {'head': head, 'hits': hits}
-    for name in ('hits', 'first', 'span', 'window', 'lost', 'after', 'rads', 'maxHP', 'DR', 'ER', 'PoisonR', 'inPA',
+    for name in ('hits', 'first', 'span', 'window', 'lost', 'after', 'rads', 'gap', 'maxHP', 'RadR', 'DR', 'ER', 'PoisonR', 'inPA',
                  'PAmult'):
         out['n_hits' if name == 'hits' else name] = field(end, name)
     return out
@@ -196,6 +198,11 @@ def undress(client):
     prepare(client)
 
 
+def rads(client):
+    """Включить радиацию для группы rad (EnemyTest.AllowRads)."""
+    print(command(client, 0, 'cqf NSL_EnemyTest AllowRads', 40))
+
+
 def run(client, args):
     os.makedirs(RUNS, exist_ok=True)
     path = os.path.join(RUNS, args.name + '.json')
@@ -232,10 +239,23 @@ def summary(r):
     """(% здоровья за удар, % здоровья в секунду, ударов в минуту) — по настоящему максимуму здоровья."""
     if not r.get('n_hits'):
         return None
+    window = max(r['window'], 1.0)
+    if r['entry']['group'] == 'rad':
+        own = [sum(split_rads(r, h)) for h in r['hits'] if h['own']]
+        own = [x for x in own if x > 0.05]
+        return statistics.median(own) if own else 0.0, sum(own) / window, 60 * r['n_hits'] / window
     own = [h['dmg'] for h in r['hits'] if h['own'] and h['dmg'] > 0.5]
     hit = statistics.median(own) if own else 0.0
-    window = max(r['window'], 1.0)
     return 100 * hit / r['maxHP'], 100 * r['lost'] / r['maxHP'] / window, 60 * r['n_hits'] / window
+
+
+def split_rads(r, h):
+    """Удар с радиацией: (% здоровья уроном, % здоровья радиацией). 1000 рад — весь максимум; в тесте он с запасом
+    (HP_BUFFER), поэтому радиация снимает с запаса в 15 раз больше настоящего — эта часть вычитается."""
+    rad = max(h.get('rad') or 0.0, 0.0)
+    pool = 0.0 if r.get('gap') else r['maxHP'] + HP_BUFFER          # gap — здоровье ниже потолка, вычитать нечего
+    direct = h['dmg'] - rad / 1000.0 * pool
+    return 100 * max(direct, 0.0) / r['maxHP'], rad / 10.0
 
 
 def row(r):
@@ -245,6 +265,10 @@ def row(r):
     if s is None:
         return '%s —  %s' % (name, r.get('error', 'не попал ни разу'))
     ttk = 100 / s[1] if s[1] > 0.05 else float('inf')
+    if e['group'] == 'rad':
+        parts = [split_rads(r, h) for h in r['hits'] if h['own']]
+        name += ' [урон %.1f + радиация %.1f]' % tuple(
+            statistics.median([p[i] for p in parts if p[i] > 0.05] or [0.0]) for i in (0, 1))
     return '%s удар %5.1f%%  в сек %5.1f%%  смерть за %5.1f с  ударов %2d за %4.1f с  после %.0f рад %.0f' % (
         name, s[0], s[1], ttk, r['n_hits'], r['window'], r['after'], r['rads'])
 
@@ -268,7 +292,7 @@ def show(names):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['go', 'start', 'prepare', 'undress', 'run', 'show', 'list'])
+    ap.add_argument('what', choices=['go', 'start', 'prepare', 'undress', 'rads', 'run', 'show', 'list'])
     ap.add_argument('name', nargs='?')
     ap.add_argument('name2', nargs='?')
     ap.add_argument('--group')
@@ -285,7 +309,7 @@ def main():
             print('%-10s %-28s %-36s %08X av %s' % (e['group'], e['title'], e['key'], e['base'], e.get('av')))
         return
     client = ri.Client()
-    {'go': go, 'start': lambda c: go(c, False), 'prepare': prepare, 'undress': undress}.get(args.what, lambda c: run(c, args))(client)
+    {'go': go, 'start': lambda c: go(c, False), 'prepare': prepare, 'undress': undress, 'rads': rads}.get(args.what, lambda c: run(c, args))(client)
     client.close()
 
 

@@ -28,6 +28,8 @@ String Property MOD_PLUGIN = "NoSafeLevel.esp" AutoReadOnly
 Int Property ID_QUEST = 0x800 AutoReadOnly
 Float Property HP_BUFFER = 20000.0 AutoReadOnly
 Float Property FULL_HEAL = 100000.0 AutoReadOnly
+Float Property RAD_SHIELD = 100000.0 AutoReadOnly
+Float Property RAD_GAP = 10000.0 AutoReadOnly
 Float Property FIRST_HIT_TIMEOUT = 25.0 AutoReadOnly
 Float Property SETTLE_TIMEOUT = 8.0 AutoReadOnly
 Float Property CLEAR_RADIUS = 8000.0 AutoReadOnly
@@ -41,6 +43,8 @@ ObjectReference Place
 Float RealMaxHP
 String[] Lines
 Bool Prepared
+Bool RadsAllowed
+Float HitRads
 Bool Measuring
 Int Hits
 Float FirstHit
@@ -62,7 +66,7 @@ Function Prepare()
         RealMaxHP = MaxHealth()
         main.TestMaxHP = RealMaxHP
         Player.ModValue(Health, HP_BUFFER)
-        Player.ModValue(RadResistExposure, 100000.0)
+        Player.ModValue(RadResistExposure, RAD_SHIELD)
     EndIf
     Player.RestoreValue(Health, FULL_HEAL)
     Player.RestoreValue(Rads, FULL_HEAL)
@@ -99,8 +103,35 @@ Function LeavePowerArmor()
     Write(0)
 EndFunction
 
+; Замер радиации: на время прогона врагов она отключена (единица радиации снимает 0.1% максимума, а он с запасом
+; здоровья в 15 раз больше настоящего). Для врагов с радиацией включить её обратно и считать по полю rads.
+Function AllowRads()
+    Lines = new String[0]
+    If !RadsAllowed
+        RadsAllowed = true
+        Player.ModValue(RadResistExposure, -RAD_SHIELD)
+    EndIf
+    Lines.Add("rads on " + Defence())
+    Write(0)
+EndFunction
+
+; Куда девается радиация: добавить afRads и aiSeconds секунд писать Rads и здоровье раз в 0.5 с.
+Function WatchRads(Float afRads, Int aiSeconds)
+    Lines = new String[0]
+    Lines.Add("solar=" + (Player.HasPerk(Game.GetForm(0x1D2485) as Perk) as Int) + " ghoulish=" \
+        + (Player.HasPerk(Game.GetForm(0x065E23) as Perk) as Int) + " " + Defence())
+    Player.DamageValue(Rads, afRads)
+    Int i = 0
+    While i < aiSeconds * 2
+        Lines.Add("t=" + (i * 0.5) + " rads=" + Player.GetValue(Rads) + " hp=" + Player.GetValue(Health))
+        Utility.Wait(0.5)
+        i += 1
+    EndWhile
+    Write(0)
+EndFunction
+
 String Function Defence()
-    Return "DR=" + Player.GetValue(DamageResist) + " ER=" + Player.GetValue(EnergyResist) + " PoisonR=" \
+    Return "RadR=" + Player.GetValue(RadResistExposure) + " DR=" + Player.GetValue(DamageResist) + " ER=" + Player.GetValue(EnergyResist) + " PoisonR=" \
         + Player.GetValue(PoisonResist) + " inPA=" + (Player.IsInPowerArmor() as Int) + " PAmult=" \
         + Player.GetValue(PADamageMult)
 EndFunction
@@ -176,8 +207,15 @@ Function RunOne(Int aiRun, Int aiBase, Int aiWeapon, Int aiAmmo, Float afDistanc
         Npc.AddItem(given, 1, true)
         Npc.EquipItem(given, true, true)
     EndIf
+    ; Радиация опускает потолок здоровья. С запасом под потолком она не трогает само здоровье: урон — в dmg, радиация — в rad.
+    Float gap = 0.0
+    If RadsAllowed
+        gap = RAD_GAP
+        Player.DamageValue(Health, gap)
+    EndIf
     LastHealth = Player.GetValue(Health)
     LastRads = Player.GetValue(Rads)
+    HitRads = LastRads
     Float startHealth = LastHealth
     Float start = Utility.GetCurrentRealTime()
     Measuring = true
@@ -214,7 +252,7 @@ Function RunOne(Int aiRun, Int aiBase, Int aiWeapon, Int aiAmmo, Float afDistanc
     Lines.Insert(head, 0)
     Lines.Add("end hits=" + Hits + " first=" + (FirstHit - start) + " span=" + (LastHit - FirstHit) + " window=" \
         + (now - FirstHit) + " lost=" + (startHealth - endHealth) + " after=" + (endHealth - current) + " rads=" \
-        + (endRads - LastRads) + " maxHP=" + RealMaxHP + " " + Defence())
+        + (endRads - LastRads) + " gap=" + gap + " maxHP=" + RealMaxHP + " " + Defence())
     Write(aiRun)
 EndFunction
 
@@ -225,6 +263,7 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
         Return
     EndIf
     Float current = Player.GetValue(Health)
+    Float radsNow = Player.GetValue(Rads)
     Float now = Utility.GetCurrentRealTime()
     If akAggressor == Npc
         If Hits == 0
@@ -234,8 +273,10 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
         Hits += 1
     EndIf
     Lines.Add("hit t=" + now + " own=" + ((akAggressor == Npc) as Int) + " dmg=" + (LastHealth - current) + " src=" \
-        + akSource + " proj=" + akProjectile + " power=" + (abPowerAttack as Int) + " bash=" + (abBashAttack as Int))
+        + akSource + " proj=" + akProjectile + " power=" + (abPowerAttack as Int) + " bash=" + (abBashAttack as Int) \
+        + " rad=" + (radsNow - HitRads))
     LastHealth = current
+    HitRads = radsNow
 EndEvent
 
 Function Write(Int aiRun)

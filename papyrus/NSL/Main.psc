@@ -40,6 +40,14 @@ Scriptname NSL:Main extends Quest
 ; умножает на fDiffMultHPToPC (Actor::DoDamage из ValueModifierEffect::ModifyActorValue), поэтому сила
 ; делится на него; флагов сложности эффекта (0x80000/0x100000) у копии нет.
 ;
+; Радиация оружия (гамма-пушка, радиевый карабин) — не урон, а заклинание на оружии (эффект DamageRadiationGammaGun с
+; ключевым словом GammaGunKeyword), поэтому полосы её не усиливают. Движок: рад = магнитуда · Coef(магнитуда, защита) ·
+; PARadResistMult (проверено замером: 100 при защите 880 и множителе 0.44 -> 9.95), 1000 рад — всё здоровье. В целой
+; силовой броне выстрел гамма-пушки снимал 0.4% здоровья. Перк (EP 41 на это ключевое слово, × (1 + NSL_RadBoost))
+; доводит выстрел до корня из суммы квадратов смягчённой формулы и RAD_SHARE здоровья; множитель силовой брони
+; компенсируется, как и PADamageMult. Он один на всё такое оружие: у карабина (50) радиации меньше, у гамма-пушки с большой
+; тарелкой (150) больше. Костюм химзащиты режет её своим перком ×0.02 — это остаётся.
+;
 ; Здоровье врагов. Движок даёт NPC здоровье = раса + запись NPC + fNPCHealthLevelBonus (5) · (уровень − 1)
 ; (Fallout4.exe 1.10.163, 0x1405BADF0; у игрока своя GMST fPCHealthLevelBonus). Если задан предел
 ; NSL_HealthLevelCap, враг выше него теряет прибавку за уровни сверх предела: базовое здоровье его
@@ -64,6 +72,9 @@ ActorValue Property PoisonResist Auto Const Mandatory
 Race Property BloatflyRace Auto Const Mandatory
 Race Property BloodbugRace Auto Const Mandatory
 ActorValue Property NSL_PoisonRate Auto Const Mandatory
+ActorValue Property RadResistExposure Auto Const Mandatory
+ActorValue Property PARadResistMult Auto Const Mandatory
+ActorValue Property NSL_RadBoost Auto Const Mandatory
 Spell[] Property PoisonSpells Auto Const Mandatory
 MagicEffect[] Property PoisonEffects Auto Const Mandatory
 
@@ -101,6 +112,10 @@ Float Property POISON_DAMAGE_FACTOR = 0.15 AutoReadOnly   ; fPoisonDamageFactor
 Float Property POISON_EXP = 0.365 AutoReadOnly            ; fPoisonArmorDmgReductionExp
 Float Property POISON_MIN_COEF = 0.01 AutoReadOnly        ; fPoisonMinDamageReduction
 Float Property POISON_MAX_COEF = 0.85 AutoReadOnly        ; fPoisonMaxDamageReduction
+Float Property RAD_TYPICAL = 100.0 AutoReadOnly     ; магнитуда dtRadiationEnchGammaGunSmall
+Float Property RAD_SHARE = 0.09 AutoReadOnly        ; доля здоровья, которую выстрел гамма-пушки отнимает радиацией
+Float Property RAD_FULL = 1000.0 AutoReadOnly       ; рад, отнимающих всё здоровье
+Float Property RAD_MIN_PA_MULT = 0.05 AutoReadOnly  ; 0 — полная защита от модов, её не пробиваем
 Int Property TIMER_POLL = 0 AutoReadOnly
 Int Property TIMER_POISON_LOG = 1 AutoReadOnly         ; только отладка: здоровье раз в секунду, пока идёт яд
 Float Property SCAN_RADIUS = 10000.0 AutoReadOnly   ; ~ загруженная область снаружи (uGridsToLoad 5)
@@ -127,6 +142,7 @@ Float LastPA
 Bool LastInPA
 Float LastMaxHP
 Float LastPost
+Float LastRadMult
 Float[] BandMult                                     ; множители полос, уже записанные в AV
 Actor LastPoisonAttacker
 Float LastPoisonTime
@@ -165,6 +181,7 @@ Function Setup()
     EndIf
     Scanning = false
     Calculated = false
+    LastRadMult = -1.0
     DebugOn = false
     ; Попадания по игроку нужны всегда (яд), не только для отладки. Событие одноразовое — OnHit
     ; подписывается заново; подписка из сохранения снимается, чтобы не было двух (яд сработал бы дважды).
@@ -214,7 +231,26 @@ Function Check()
             LogState()
         EndIf
     EndIf
+    CheckRadiation()
     UpdateDebug()
+EndFunction
+
+; Радиация оружия: множитель зависит только от защиты от неё, силовой брони и «Уровня угрозы».
+Function CheckRadiation()
+    Float mult = 1.0
+    Float pa = Player.GetValue(PARadResistMult)
+    If NSL_Enabled.GetValue() >= 0.5 && pa > 0.0
+        Float resist = Player.GetValue(RadResistExposure)
+        Float wanted = ThreatScale() * Combine(RAD_TYPICAL * SoftCoef(RAD_TYPICAL, resist), RAD_SHARE * RAD_FULL)
+        mult = wanted / (RAD_TYPICAL * Coef(RAD_TYPICAL, resist) * Math.Max(pa, RAD_MIN_PA_MULT))
+    EndIf
+    If Math.abs(mult - LastRadMult) > APPLY_STEP * mult
+        Player.SetValue(NSL_RadBoost, mult - 1.0)
+        LastRadMult = mult
+        If DebugOn
+            Log("radiation RadR=" + Player.GetValue(RadResistExposure) + " PARadMult=" + pa + " boost=" + mult)
+        EndIf
+    EndIf
 EndFunction
 
 ; Множитель Выживания до брони: ванильный перк HC_DamageMultPerk умножает урон на HC_IncomingDamageMult,
