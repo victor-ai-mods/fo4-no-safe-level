@@ -28,6 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from bands import STRENGTH_SPLIT  # noqa: E402
 from esp_writer import (PROP_ARRAY_FLOAT, PROP_ARRAY_INT, PROP_ARRAY_OBJECT, PROP_ARRAY_STRING,  # noqa: E402
                         PROP_OBJECT, TES4_LIGHT, Record, Script, build_plugin, vmad, zstring)
 
@@ -41,6 +42,8 @@ AV_HEALTH = 0x2D4
 AV_DAMAGE_RESIST = 0x2E3
 AV_ENERGY_RESIST = 0x2EB
 AV_UNARMED_DAMAGE = 0x2DF
+AV_STRENGTH = 0x2C2
+RACE_SUPER_MUTANT = 0x01A009
 AV_POISON_RESIST = 0x2E4
 RACE_BLOATFLY = 0x029463                        # их яд скрипт усиливает (NSL:Main, «Яд»)
 RACE_BLOODBUG = 0x02456D
@@ -95,6 +98,7 @@ CF_GET_GLOBAL_VALUE = 74
 # поэтому на вкладке атакующего безопасно (ср. «Зависание в бою» в PLAN.md).
 CF_IS_POWER_ATTACKING = 673
 CF_IS_MELEE_ATTACKING = 795
+CF_GET_IS_RACE = 69                             # сравнивает указатель расы, замков не берёт (дизасм)
 FN_MULTIPLY_VALUE = 3
 EPFT_FLOAT = 1
 # Силовой удар движок умножает до брони: люди, супермутанты, синты ×1.5, коготь смерти, собаки рейдеров, враги в
@@ -146,6 +150,16 @@ def or_chain(func, params, comp=1.0):
 
 def not_player():
     return ctda(CF_GET_IS_ID, 0.0, PLAYER_BASE)
+
+
+def strength_conditions(who):
+    """Чей удар холодным оружием движок усиливает: bands.STRENGTH_MULT."""
+    if who == 'strong':
+        return [ctda(CF_GET_AV, STRENGTH_SPLIT, AV_STRENGTH, OP_GE, FLAG_OR),
+                ctda(CF_GET_IS_RACE, 1.0, RACE_SUPER_MUTANT)]
+    if who == 'weak':
+        return [ctda(CF_GET_AV, STRENGTH_SPLIT, AV_STRENGTH, OP_LT), ctda(CF_GET_IS_RACE, 0.0, RACE_SUPER_MUTANT)]
+    return []
 
 
 def glob(fid, edid, value):
@@ -299,6 +313,7 @@ def build(data):
             weapon = fallback_conditions(b['keywords'])
             weapon += [ctda(CF_HAS_KEYWORD, 0.0, KEYWORDS[k]) for k in data['fallback_exclude']]
             weapon += [ctda(CF_GET_IS_ID, 0.0, w) for w in data['known']]
+        attacker += strength_conditions(b.get('strength'))
         kind = {'phys': KIND_PHYS, 'energy': KIND_ENERGY, 'mixed': KIND_MIXED}[b['dtype']]
         entry_id = len(table)
         add_entry(perk, entry_id, EP_INCOMING_WEAPON, av, {1: attacker, 2: weapon})

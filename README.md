@@ -5,7 +5,8 @@ become a walking tank: enemies barely scratch you. With this mod armor damage re
 25%, and enemy damage gets correction multipliers, so a fight at level 50 feels like Corvega at level 4.
 MCM settings: **Threat level** 1-10 (5 is the intended balance, tuned for Survival) and **Remove +5 enemy
 health per level above level** 0-100 (default 50, 0 = off): high-level enemies stop being bullet sponges.
-Creatures (1.3.0): **Stronger feral ghouls** and **Stronger bloatfly and bloodbug poison**, both on by default.
+There are no switches for single enemies: since 1.4.0 all of them are dangerous, and Threat level sets the overall
+difficulty.
 
 Download: [Nexus Mods](https://www.nexusmods.com/fallout4/mods/109500).
 
@@ -33,10 +34,19 @@ in full: the design notes are in Russian (`ANALYSIS.md`, `PLAN.md`), the details
   `PADamageMult`; every intact piece of vanilla power armor lowers it by 0.05 (`EnchPA_ReducePADamageMult`),
   a full suit gives 0.7. The script compensates exactly 0.7: a full suit protects like ordinary armor with
   the same DR, every broken piece adds damage (x `PADamageMult` / 0.7).
-- **Feral ghouls** (1.3.0, `NSL_StrongGhouls`): the bite's target gets a share of the player's max health on
-  top - 0.2 for the weakest variant up to 0.5 for the strongest, linear in `UnarmedDamage`. Armor doesn't
-  reduce it.
-- **Bloatfly and bloodbug poison** (1.3.0, `NSL_StrongPoison`): every hit adds a poisoning of 50% of max
+- **Share of health** (`BandExtraHP`; only feral ghouls in 1.3.0, everyone who hits up close since 1.4.0): a hit
+  also takes a share of the player's max health that armor doesn't reduce. It grows with the attack's damage:
+  0.08-0.44 for base-game creatures (ghouls 0.25-0.60), 0.10-0.27 for DLC creatures, 0.10-0.27 for melee weapons;
+  enemies that already kill in 2-4 seconds without it (Mirelurk Queen, assaultrons, a Behemoth with a hydrant) get
+  none. The formula damage and the share are combined as a root of the sum of squares: at high levels the share
+  decides, at low levels, where the enemy hits hard anyway, it adds next to nothing. The weakest shooters (eyebots,
+  protectrons, synth lasers, slow single shots) get a small share too.
+- **Power attacks** are multiplied by the engine before armor (humans x1.5, deathclaws x2, `RACE ATKD`), which on top
+  of the share would be a one-shot. A separate perk entry with the `IsPowerAttacking` condition multiplies them by 0.7.
+- **Melee weapons of NPCs** are multiplied by `1 + 0.1 * Strength` and by the variant's `crDamage*` perk: about x1.7
+  for strong raiders, x0.7 for the weakest ones. So every melee band comes in two versions: attackers with Strength 3+
+  and super mutants, and everybody else (`STRENGTH_MULT` in `tools/bands.py`).
+- **Bloatfly and bloodbug poison** (1.3.0): every hit adds a poisoning of 50% of max
   health over 5 s (x Threat level, x the share that gets through poison resistance by the engine formula).
   The engine applies it smoothly: eight copies of the vanilla `crPoisonEffect` (1 HP/s x 5 s, so poisonings
   stack), strength set by an EP 41 "Mod Incoming Spell Magnitude" entry on the hidden perk. The vanilla

@@ -18,6 +18,28 @@
 3. **Сохранись.** Тест меняет броню и здоровье персонажа. В конце он всё возвращает, но надёжнее
    загрузить сохранение.
 
+## Прогон всех врагов (`NSL_EnemyTest`)
+
+Враги по одному бьют стоящего игрока, лог — урон каждого удара и за сколько секунд игрок умер бы. Идёт сам, в
+фоне, на копии игры (профиль MO2 «NSL Test»), основная игра не нужна.
+
+```
+pwsh -File tools\build.ps1 -Test              # мод и тестовый плагин
+python tools/scan_enemies.py                  # data\enemies.json: варианты врагов из списков появления
+python tools/human_tests.py                   # data\human_tests.json: люди со своим и с заданным оружием
+python tools/make_test_profile.py             # профиль, мод MO2, копия свежего сохранения (--files — только файлы)
+python ..\fo4-remote-input\tools\launch.py dev --profile "NSL Test" --load
+python tools/enemy_test.py start              # парковка кинотеатра «Звёздный свет», подготовка
+python tools/enemy_test.py run ИМЯ --window 10 [--mid] [--group G] [--only СТРОКА]      # ~22 с на врага
+python tools/enemy_test.py show БЫЛО СТАЛО
+```
+
+- Игроку даётся +20000 здоровья, настоящий максимум передаётся в `NSL:Main` (`TestMaxHP`), доли считаются от него.
+- Износ силовой брони на время теста выключен (`fPowerArmorPCArmorDamageMultiplier` = 0): иначе за десяток врагов DR
+  падает вдвое.
+- Застрявший в сохранении ванильный `DLC01_TrackSystemTrack.OnUnload` тормозит все скрипты; из копии сохранения его
+  убирает `..\tools\savedump\KillThreads.java`.
+
 ## Калибровка (`NSL_CalibQuest`)
 
 1. Открой консоль (`~`) и введи `startquest NSL_CalibQuest`. Закрой консоль.
