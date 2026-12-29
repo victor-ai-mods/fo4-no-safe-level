@@ -190,6 +190,12 @@ def prepare(client):
     print(command(client, 0, 'cqf NSL_EnemyTest Prepare', 40))
 
 
+def undress(client):
+    """Выйти из силовой брони (каркас убирается) — для прогона без неё."""
+    print(command(client, 0, 'cqf NSL_EnemyTest LeavePowerArmor', 60))
+    prepare(client)
+
+
 def run(client, args):
     os.makedirs(RUNS, exist_ok=True)
     path = os.path.join(RUNS, args.name + '.json')
@@ -262,7 +268,7 @@ def show(names):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['go', 'start', 'prepare', 'run', 'show', 'list'])
+    ap.add_argument('what', choices=['go', 'start', 'prepare', 'undress', 'run', 'show', 'list'])
     ap.add_argument('name', nargs='?')
     ap.add_argument('name2', nargs='?')
     ap.add_argument('--group')
@@ -279,7 +285,7 @@ def main():
             print('%-10s %-28s %-36s %08X av %s' % (e['group'], e['title'], e['key'], e['base'], e.get('av')))
         return
     client = ri.Client()
-    {'go': go, 'start': lambda c: go(c, False), 'prepare': prepare}.get(args.what, lambda c: run(c, args))(client)
+    {'go': go, 'start': lambda c: go(c, False), 'prepare': prepare, 'undress': undress}.get(args.what, lambda c: run(c, args))(client)
     client.close()
 
 

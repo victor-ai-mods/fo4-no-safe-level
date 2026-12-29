@@ -32,6 +32,8 @@ python ..\fo4-remote-input\tools\launch.py dev --profile "NSL Test" --load
 python tools/enemy_test.py start              # парковка кинотеатра «Звёздный свет», подготовка
 python tools/enemy_test.py run ИМЯ --window 10 [--mid] [--group G] [--only СТРОКА]      # ~22 с на врага
 python tools/enemy_test.py show БЫЛО СТАЛО
+python tools/enemy_test.py undress            # выйти из силовой брони и убрать каркас (E в фоне не срабатывает)
+bash tools/enemy_loop.sh ИМЯ ЛОГ -- g:melee   # длинный прогон, сам перезапускает игру, если она закрылась
 ```
 
 - Игроку даётся +20000 здоровья, настоящий максимум передаётся в `NSL:Main` (`TestMaxHP`), доли считаются от него.

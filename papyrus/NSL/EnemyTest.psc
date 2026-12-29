@@ -33,6 +33,7 @@ Float Property SETTLE_TIMEOUT = 8.0 AutoReadOnly
 Float Property CLEAR_RADIUS = 8000.0 AutoReadOnly
 Float Property MAX_DRIFT = 120.0 AutoReadOnly        ; крупные враги отбрасывают игрока
 Int Property ID_XMARKER = 0x3B AutoReadOnly
+Int Property ID_PA_FRAME = 0x03430B AutoReadOnly          ; FurnitureTypePowerArmor
 
 Actor Player
 Actor Npc
@@ -74,6 +75,27 @@ Function Prepare()
     Lines.Add("prepare level=" + Player.GetLevel() + " difficulty=" + Game.GetDifficulty() + " maxHP=" + RealMaxHP \
         + " hp=" + Player.GetValue(Health) + " " + Defence() + " removed=" + removed + " pos=" + Player.GetPositionX() + "," \
         + Player.GetPositionY() + "," + Player.GetPositionZ() + "," + Player.GetAngleZ())
+    Write(0)
+EndFunction
+
+; Прогон без силовой брони: выйти из неё и убрать каркас, иначе в него сядет первый же рейдер. Вызывать до Prepare.
+Function LeavePowerArmor()
+    Player = Game.GetPlayer()
+    Lines = new String[0]
+    Player.SwitchToPowerArmor(None)
+    Int i = 0
+    While Player.IsInPowerArmor() && i < 40
+        Utility.Wait(0.5)
+        i += 1
+    EndWhile
+    Utility.Wait(3.0)
+    ObjectReference[] frames = Player.FindAllReferencesWithKeyword(Game.GetForm(ID_PA_FRAME), CLEAR_RADIUS)
+    i = 0
+    While i < frames.Length
+        frames[i].Disable()
+        i += 1
+    EndWhile
+    Lines.Add("left frames=" + frames.Length + " " + Defence())
     Write(0)
 EndFunction
 
