@@ -10,6 +10,7 @@
 """
 
 import json
+import math
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +20,7 @@ K_VALUES = [0.89, 1.08, 1.20, 1.38, 1.76]
 PRE, POST = 2.0, 2.0          # Выживание
 Q_MAX = 20.0
 PA_REFERENCE = 0.7            # PADamageMult целой ванильной силовой брони
+POWER_ATTACK_MULT = 0.7       # gen_esp.py: силовой удар ближнего боя
 
 
 def coef(d, r):
@@ -55,9 +57,9 @@ def floor_damage(level):
 
 
 def solve_phys(p, q, s, pre, r, pa=1.0, extra=0.0):
-    """extra — добавка к цели после брони (гули: доля макс. здоровья · s / множитель сложности)."""
+    """extra — доля макс. здоровья · s / множитель сложности, урон после брони."""
     paper = q * p * pre
-    return invert(s * paper * soft(paper, r) + extra, r) / (p * pre * pa)
+    return invert(math.hypot(s * paper * soft(paper, r), extra), r) / (p * pre * pa)
 
 
 def poison_coef(rate, resist):
@@ -67,9 +69,9 @@ def poison_coef(rate, resist):
     return min(max((0.15 * rate / resist) ** 0.365, 0.01), 0.85)
 
 
-def solve_energy(p, q, s, pre, r, pa=1.0):
+def solve_energy(p, q, s, pre, r, pa=1.0, extra=0.0):
     paper = q * p * pre
-    return s * paper * soft(paper, r) / (p * pre * pa * coef(p, r))
+    return math.hypot(s * paper * soft(paper, r), extra) / (p * pre * pa * coef(p, r))
 
 
 def scale(level, total, floor_coef, k_weight=1.0):
@@ -94,6 +96,21 @@ def threat_scale(threat, pa=None):
     """s: «Уровень угрозы» и, в силовой броне, сломанные части (PADamageMult / 0.7)."""
     s = 2 ** ((threat - 5) / 4)
     return s * pa / PA_REFERENCE if pa else s
+
+
+def hit(b, level, dr, er, h, threat=5, pa=None, power=1.0):
+    """Удар полосы b по игроку с макс. здоровьем h, доля здоровья; power — силовой удар (множитель до брони)."""
+    s, m = threat_scale(threat, pa), pa or 1.0
+    total = b['phys'] + b['energy']
+    q = scale(level, total, b['floor_coef'], b['k_weight'])
+    extra = b.get('extra_hp', 0.0) * h * s / POST
+    if b['dtype'] == 'energy':
+        got = engine('energy', b['energy'], solve_energy(b['energy'], q, s, PRE, er, m, extra) * power, PRE, er, m)
+    else:
+        got = engine('phys', b['phys'], solve_phys(b['phys'], q, s, PRE, dr, m, extra) * power, PRE, dr, m)
+        if b['dtype'] == 'mixed':
+            got += engine('energy', b['energy'], solve_energy(b['energy'], q, s, PRE, er, m) * power, PRE, er, m)
+    return got * POST / h
 
 
 def hp(level, end=5):
@@ -146,24 +163,25 @@ def main():
         where = ' СБ %.2f' % pa if pa else ''
         print('  ур.%d DR %d ER %d угроза %d%s: %s' % (level, dr, er, threat, where, '; '.join(cells)))
 
-    print('\nГули: укус без надбавки -> с надбавкой, доля макс. здоровья (ВЫН 5, Выживание):')
-    ghouls = [b for b in bands.values() if b.get('extra_hp')]
-    for level, dr, er, threat, pa in situations:
-        s, m = threat_scale(threat, pa), pa or 1.0
-        h = hp(level)
-        cells = []
-        for b in ghouls:
-            p = b['phys']
-            q = scale(level, p, b['floor_coef'], b['k_weight'])
-            base = engine('phys', p, solve_phys(p, q, s, PRE, dr, m), PRE, dr, m) * POST
-            extra = b['extra_hp'] * h * s / POST
-            y = solve_phys(p, q, s, PRE, dr, m, extra)
-            got = engine('phys', p, y, PRE, dr, m)
-            worst = max(worst, abs(got - (target(p, q, s, PRE, dr) + extra)) / got)
-            cells.append('%g: %.0f%%->%.0f%%' % (p - 15, 100 * base / h, 100 * got * POST / h))
-        where = ' СБ %.2f' % pa if pa else ''
-        print('  ур.%d DR %d угроза %d%s: %s' % (level, dr, threat, where, '; '.join(cells)))
-    print('обратная задача с надбавкой: макс. относительная ошибка %.2e' % worst)
+    # Состояния для таблицы: (подпись, уровень, DR, ER, здоровье, PADamageMult).
+    states = [('ур.117 СБ', 117, 1400, 1065, 1425, 0.80), ('ур.117 без СБ', 117, 400, 300, 1425, None),
+              ('ур.50 DR300', 50, 300, 250, 350, None), ('ур.15 DR80', 15, 80, 60, 175, None),
+              ('ур.4 DR20', 4, 20, 15, 120, None)]
+    print('\nУдар в % здоровья: обычный / силовой у людей (x1.5) / силовой x2   ' + '   '.join(st[0] for st in states))
+    for b in bands.values():
+        if not b.get('extra_hp'):
+            continue
+        cells = ['%3.0f/%3.0f/%3.0f' % tuple(100 * hit(b, st[1], st[2], st[3], st[4], pa=st[5], power=k)
+                                             for k in (1, 1.5 * POWER_ATTACK_MULT, 2 * POWER_ATTACK_MULT))
+                 for st in states]
+        print('  %-20s доля %.2f  %s' % (b['name'], b['extra_hp'], '   '.join(cells)))
+        for st in states:                                        # обратная задача с долей здоровья
+            sc, m = threat_scale(5, st[5]), st[5] or 1.0
+            if b['dtype'] == 'phys':
+                q = scale(st[1], b['phys'], b['floor_coef'], b['k_weight'])
+                want = math.hypot(target(b['phys'], q, sc, PRE, st[2]), b['extra_hp'] * st[4] * sc / POST)
+                worst = max(worst, abs(hit(b, *st[1:5], pa=st[5]) * st[4] / POST - want) / want)
+    print('обратная задача с долей здоровья: макс. относительная ошибка %.2e' % worst)
 
     print('\nЯд дутня/кровососа: доля макс. здоровья за одно отравление при сопротивлении яду:')
     for level in (15, 50, 75):

@@ -11,6 +11,8 @@
                              скрипт NSL:TestQuest проводит весь тест сам (механика перков, без мода)
     QUST  NSL_CalibQuest   — `startquest NSL_CalibQuest`: калибровка с установленным NoSafeLevel.esp,
                              скрипт NSL:CalibQuest (враги по очереди, мод выключен/включён)
+    QUST  NSL_EnemyTest    — прогон врагов по списку tools/enemy_test.py, скрипт NSL:EnemyTest
+    FLST  NSL_T_ActorTypes — ключевые слова ActorType*: кого убрать вокруг игрока перед замером
 
 Раскладка PERK снята с ванильного HC_DamageMultPerk (EP 36, «Multiply Actor Value Mult» на AV
 HC_IncomingDamageMult) и CompCodsworthPerk (EP 94 с EPIsDamageType на 4-й вкладке):
@@ -53,6 +55,11 @@ NPC_DEATHCLAW = 0x1DB4C         # EncDeathclaw01Template, UnarmedDamage 60
 WEAP_PIPE = 0x24F55             # PipeGun
 AMMO_38 = 0x4CE87
 AV_UNARMED_DAMAGE = 0x2DF
+AV_POISON_RESIST = 0x2E4
+AV_RADS = 0x2E1
+AV_RAD_RESIST = 0x2EA           # RadResistExposure
+AV_PA_DAMAGE_MULT = 0x1C87D2
+KW_ACTOR_TYPES = [0x013794, 0x013795, 0x013798, 0x02CB73, 0x0B2BF3, 0x06D7B6, 0x14F6A5, 0x10C3CE]
 EXPL_FRAG = 0xE574F             # fragGrenadeExplosion
 
 # --- точки и функции перков (wbDefinitionsFO4.pas) --------------------------
@@ -92,10 +99,13 @@ FID_LIST = BASE | 0x820
 FID_PERK = BASE | 0x821
 FID_QUEST = BASE | 0x822
 FID_CALIB = BASE | 0x823
-NEXT_OBJECT_ID = 0x824
+FID_ENEMY = BASE | 0x824
+FID_ACTOR_TYPES = BASE | 0x825
+NEXT_OBJECT_ID = 0x826
 
 SCRIPT_QUEST = 'NSL:TestQuest'
 SCRIPT_CALIB = 'NSL:CalibQuest'
+SCRIPT_ENEMY = 'NSL:EnemyTest'
 
 
 def ctda(func, comp, param1=0, op=0):
@@ -192,12 +202,36 @@ def build_calib():
     return r
 
 
+def build_enemy():
+    r = Record(b'QUST', FID_ENEMY, 'NSL_EnemyTest')
+    s = Script(SCRIPT_ENEMY)
+    for name, fid in [
+            ('Health', AV_HEALTH), ('DamageResist', AV_DAMAGE_RESIST), ('EnergyResist', AV_ENERGY_RESIST),
+            ('UnarmedDamage', AV_UNARMED_DAMAGE), ('PoisonResist', AV_POISON_RESIST),
+            ('PADamageMult', AV_PA_DAMAGE_MULT), ('Rads', AV_RADS), ('RadResistExposure', AV_RAD_RESIST),
+            ('NSL_ActorTypes', FID_ACTOR_TYPES)]:
+        s.prop(name, PROP_OBJECT, fid)
+    r.add(b'VMAD', vmad([s]))
+    r.add(b'FULL', zstring('No Safe Level enemy test'))
+    r.add(b'DNAM', struct.pack('<HBBII', 0x0010, 0, 0x5E, 0, 0))
+    r.add(b'NEXT', b'')
+    r.add(b'ANAM', struct.pack('<I', 0))
+    return r
+
+
+def build_actor_types():
+    r = Record(b'FLST', FID_ACTOR_TYPES, 'NSL_T_ActorTypes')
+    for kw in KW_ACTOR_TYPES:
+        r.add(b'LNAM', struct.pack('<I', kw))
+    return r
+
+
 def check(path):
     from esm import Plugin
     plugin = Plugin(path)
     assert plugin.masters == ['Fallout4.esm'], 'мастера: %r' % (plugin.masters,)
     counts = {sig.decode(): sum(1 for _ in plugin.records(sig)) for sig in (b'AVIF', b'FLST', b'PERK', b'QUST')}
-    assert counts == {'AVIF': len(TEST_AVS), 'FLST': 1, 'PERK': 1, 'QUST': 2}, counts
+    assert counts == {'AVIF': len(TEST_AVS), 'FLST': 2, 'PERK': 1, 'QUST': 3}, counts
     perk = next(plugin.records(b'PERK'))
     n = sum(1 for tag, _ in perk.subrecords() if tag == b'PRKE')
     assert n == 10, 'записей в перке: %d' % n
@@ -210,9 +244,9 @@ def main():
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     groups = [
         (b'AVIF', [build_avif(edid, desc) for edid, desc in TEST_AVS]),
-        (b'FLST', [build_list()]),
+        (b'FLST', [build_list(), build_actor_types()]),
         (b'PERK', [build_perk()]),
-        (b'QUST', [build_qust(), build_calib()]),
+        (b'QUST', [build_qust(), build_calib(), build_enemy()]),
     ]
     blob = build_plugin(['Fallout4.esm'], groups, NEXT_OBJECT_ID, flags=TES4_LIGHT)
     with open(out_path, 'wb') as f:

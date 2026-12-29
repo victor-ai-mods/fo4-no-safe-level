@@ -91,7 +91,16 @@ CF_GET_AV, CF_GET_IS_ID, CF_IS_WEAPON_IN_LIST = 14, 72, 398
 CF_HAS_KEYWORD, CF_EP_IS_DAMAGE_TYPE = 560, 736
 CF_EP_MAGIC_SPELL_HAS_KEYWORD = 693
 CF_GET_GLOBAL_VALUE = 74
+# Читает флаги данных атаки, замков не берёт (дизасм 1.10.163: Actor::IsPowerAttacking -> AIProcess::GetAttackData),
+# поэтому на вкладке атакующего безопасно (ср. «Зависание в бою» в PLAN.md).
+CF_IS_POWER_ATTACKING = 673
+CF_IS_MELEE_ATTACKING = 795
 FN_MULTIPLY_VALUE = 3
+EPFT_FLOAT = 1
+# Силовой удар движок умножает до брони: люди, супермутанты, синты ×1.5, коготь смерти, собаки рейдеров, враги в
+# силовой броне ×2 (RACE ATKD). После брони это ×1.74 и ×2.58 — вместе с долей здоровья смерть с одного удара.
+# С этим множителем остаётся ×1.07 и ×1.58. У гулей, болотников, яо-гаев силовые удары без множителя — их не трогаем.
+POWER_ATTACK_MULT = 0.7
 OP_EQ, OP_NE, OP_GE, OP_LT = 0, 1, 3, 4
 FLAG_OR = 0x01
 
@@ -117,8 +126,7 @@ FID_AV_FIRST = 0x810
 # Яд дутня и кровососа (после полос: их AVIF идут с 0x810 подряд).
 FID_POISON_KEYWORD = BASE | 0x900
 FID_POISON_RATE = BASE | 0x901                       # AV: сила яда, HP/с минус 1 (EP 41, «Multiply 1 + AV Mult»)
-FID_STRONG_GHOULS = BASE | 0x902                     # GLOB, MCM: надбавка гулям (1 — вкл.)
-FID_STRONG_POISON = BASE | 0x903                     # GLOB, MCM: яд дутня и кровососа (1 — вкл.)
+FID_RETIRED = (0x902, 0x903)                         # были GLOB-переключатели MCM в 1.3.0, не занимать
 FID_POISON_MGEF_FIRST = 0x910
 FID_POISON_SPEL_FIRST = 0x920
 POISON_SLOTS = 8                                     # одновременных отравлений: копии, чтобы складывались
@@ -168,6 +176,20 @@ def add_entry(perk, entry_id, ep, av_fid, tabs):
     perk.add(b'EPFT', struct.pack('<B', EPFT_AVIF))
     perk.add(b'EPFB', struct.pack('<H', entry_id))
     perk.add(b'EPFD', struct.pack('<If', av_fid, 1.0))
+    perk.add(b'PRKF', b'')
+
+
+def add_constant_entry(perk, entry_id, ep, value, tabs):
+    """Запись «Multiply Value» с постоянным множителем."""
+    perk.add(b'PRKE', struct.pack('<BBB', 2, 0, 50))
+    perk.add(b'DATA', struct.pack('<BBB', ep, FN_MULTIPLY_VALUE, TABS[ep]))
+    for tab in sorted(tabs):
+        perk.add(b'PRKC', struct.pack('<B', tab))
+        for c in tabs[tab]:
+            perk.add(b'CTDA', c)
+    perk.add(b'EPFT', struct.pack('<B', EPFT_FLOAT))
+    perk.add(b'EPFB', struct.pack('<H', entry_id))
+    perk.add(b'EPFD', struct.pack('<f', value))
     perk.add(b'PRKF', b'')
 
 
@@ -267,11 +289,13 @@ def build(data):
             attacker += [ctda(CF_GET_AV, b['lo'], AV_UNARMED_DAMAGE, OP_GE),
                          ctda(CF_GET_AV, b['hi'], AV_UNARMED_DAMAGE, OP_LT)]
             weapon = [ctda(CF_HAS_KEYWORD, 1.0, KEYWORDS['WeaponTypeUnarmed'])]
-            weapon += [ctda(CF_GET_IS_ID, 0.0, w) for w in data['unarmed_with_base']]
+            weapon += [ctda(CF_GET_IS_ID, 0.0, w) for w in data['unarmed_known']]
         else:
             # «Не оружие Fallout4.esm» — цепочкой GetIsID(w) == 0 на вкладке оружия, а не IsWeaponInList на
             # вкладке атакующего: тот берёт замок экипировки атакующего под глобальным замком перков, а ИИ боя
             # (Actor::CalculateDamagePerSecond) берёт их в обратном порядке — взаимная блокировка, игра висит.
+            if b['melee_attack']:
+                attacker.append(ctda(CF_IS_MELEE_ATTACKING, 1.0))
             weapon = fallback_conditions(b['keywords'])
             weapon += [ctda(CF_HAS_KEYWORD, 0.0, KEYWORDS[k]) for k in data['fallback_exclude']]
             weapon += [ctda(CF_GET_IS_ID, 0.0, w) for w in data['known']]
@@ -285,9 +309,16 @@ def build(data):
                       {1: attacker, 2: weapon, 3: [ctda(CF_EP_IS_DAMAGE_TYPE, 1.0, DT_ENERGY)]})
             table.append((av_en, KIND_MIXED_ENERGY, b))
 
+    weapon = or_chain(CF_HAS_KEYWORD, [KEYWORDS[k] for k in ('WeaponTypeMelee1H', 'WeaponTypeMelee2H',
+                                                            'WeaponTypeHandToHand')])
+    weapon[-1] = ctda(CF_HAS_KEYWORD, 1.0, KEYWORDS['WeaponTypeHandToHand'], OP_EQ, FLAG_OR)
+    weapon += or_chain(CF_GET_IS_ID, data['power_attack_weapons'])
+    add_constant_entry(perk, len(table), EP_INCOMING_WEAPON, POWER_ATTACK_MULT, {
+        1: [not_player(), ctda(CF_IS_POWER_ATTACKING, 1.0), ctda(CF_GET_GLOBAL_VALUE, 1.0, FID_ENABLED)], 2: weapon})
+
     # Яд: сила своих эффектов яда = 1 HP/с × (1 + NSL_PoisonRate), значение выставляет скрипт перед Cast.
     kw, mgefs, spells = poison_records()
-    add_entry(perk, len(table), EP_INCOMING_SPELL_MAGNITUDE, FID_POISON_RATE,
+    add_entry(perk, len(table) + 1, EP_INCOMING_SPELL_MAGNITUDE, FID_POISON_RATE,
               {1: [ctda(CF_EP_MAGIC_SPELL_HAS_KEYWORD, 1.0, FID_POISON_KEYWORD)]})
 
     quest = Record(b'QUST', FID_QUEST, 'NSL_Quest')
@@ -300,8 +331,7 @@ def build(data):
                       ('NSL_HealthLevelCap', FID_HEALTH_CAP), ('NSL_HealthCapApplied', FID_HEALTH_APPLIED),
                       ('NSL_ActorTypes', FID_ACTOR_TYPES), ('PoisonResist', AV_POISON_RESIST),
                       ('BloatflyRace', RACE_BLOATFLY), ('BloodbugRace', RACE_BLOODBUG),
-                      ('NSL_PoisonRate', FID_POISON_RATE), ('NSL_StrongGhouls', FID_STRONG_GHOULS),
-                      ('NSL_StrongPoison', FID_STRONG_POISON)]:
+                      ('NSL_PoisonRate', FID_POISON_RATE)]:
         s.prop(name, PROP_OBJECT, fid)
     s.prop('PoisonSpells', PROP_ARRAY_OBJECT, [r.form_id for r in spells])
     s.prop('PoisonEffects', PROP_ARRAY_OBJECT, [r.form_id for r in mgefs])
@@ -311,8 +341,7 @@ def build(data):
     s.prop('BandEnergy', PROP_ARRAY_FLOAT, [t[2]['energy'] for t in table])
     s.prop('BandFloorCoef', PROP_ARRAY_FLOAT, [t[2]['floor_coef'] for t in table])
     s.prop('BandKWeight', PROP_ARRAY_FLOAT, [t[2]['k_weight'] for t in table])
-    s.prop('BandExtraHP', PROP_ARRAY_FLOAT, [t[2].get('extra_hp', 0.0) if t[1] == KIND_PHYS else 0.0
-                                             for t in table])
+    s.prop('BandExtraHP', PROP_ARRAY_FLOAT, [t[2].get('extra_hp', 0.0) for t in table])
     s.prop('BandName', PROP_ARRAY_STRING, [t[2]['name'] + ('_en' if t[1] == KIND_MIXED_ENERGY else '')
                                            for t in table])
     s.prop('KLevel', PROP_ARRAY_FLOAT, K_LEVELS)
@@ -324,8 +353,7 @@ def build(data):
     quest.add(b'ANAM', struct.pack('<I', 0))
 
     globs = [glob(FID_THREAT, 'NSL_ThreatLevel', 5.0), glob(FID_ENABLED, 'NSL_Enabled', 1.0),
-             glob(FID_DEBUG, 'NSL_Debug', 0.0), glob(FID_HEALTH_CAP, 'NSL_HealthLevelCap', 50.0),
-             glob(FID_STRONG_GHOULS, 'NSL_StrongGhouls', 1.0), glob(FID_STRONG_POISON, 'NSL_StrongPoison', 1.0)]
+             glob(FID_DEBUG, 'NSL_Debug', 0.0), glob(FID_HEALTH_CAP, 'NSL_HealthLevelCap', 50.0)]
     avifs.append(avif(FID_HEALTH_APPLIED, 'NSL_HealthCapApplied',
                       'No Safe Level: health removed from this enemy by the level cap'))
     avifs.append(avif(FID_POISON_RATE, 'NSL_PoisonRate',
@@ -344,12 +372,13 @@ def check(path, n_entries, n_avifs, next_av_end):
     assert plugin.masters == ['Fallout4.esm'], 'мастера: %r' % (plugin.masters,)
     sigs = (b'GLOB', b'KYWD', b'AVIF', b'FLST', b'MGEF', b'SPEL', b'PERK', b'QUST')
     counts = {sig.decode(): sum(1 for _ in plugin.records(sig)) for sig in sigs}
-    assert counts == {'GLOB': 6, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
+    assert counts == {'GLOB': 4, 'KYWD': 1, 'AVIF': n_avifs, 'FLST': 1, 'MGEF': POISON_SLOTS,
                       'SPEL': POISON_SLOTS, 'PERK': 2, 'QUST': 1}, counts
     ids = [r.local_id for sig in sigs for r in plugin.records(sig) if r.form_id >> 24 == 1]   # свои, без переопределений
     assert max(ids) < NEXT_OBJECT_ID, 'FormID за NEXT_OBJECT_ID'
     assert next_av_end <= FID_POISON_KEYWORD & 0xFFF, 'AVIF полос налезли на FormID яда'
     assert FID_KNOWN & 0xFFFFFF not in ids, 'FormID 0x805 занят снова (был FLST до 1.0.1)'
+    assert not set(FID_RETIRED) & set(ids), 'FormID 0x902/0x903 заняты снова (были GLOB в 1.3.0)'
     assert len(ids) == len(set(ids)), 'повторяющиеся FormID'
     perk = next(r for r in plugin.records(b'PERK') if r.form_id == FID_PERK)
     n = sum(1 for tag, _ in perk.subrecords() if tag == b'PRKE')
@@ -370,7 +399,7 @@ def main():
     with open(out_path, 'wb') as f:
         f.write(blob)
     print('%s: %d байт, записей перка %d' % (out_path, len(blob), len(table)))
-    check(out_path, len(table) + 1, len(table) + 2, next_av)      # + запись яда; + NSL_HealthCapApplied, NSL_PoisonRate
+    check(out_path, len(table) + 2, len(table) + 2, next_av)      # + силовой удар и яд; + NSL_HealthCapApplied, NSL_PoisonRate
 
 
 if __name__ == '__main__':

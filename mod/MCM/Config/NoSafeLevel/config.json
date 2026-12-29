@@ -47,31 +47,6 @@
                 "sourceType": "GlobalValue",
                 "sourceForm": "NoSafeLevel.esp|806"
             }
-        },
-        {
-            "type": "spacer"
-        },
-        {
-            "type": "section",
-            "text": "$NSL_SEC_CREATURES"
-        },
-        {
-            "type": "switcher",
-            "text": "$NSL_STRONG_GHOULS",
-            "help": "$NSL_STRONG_GHOULS_HELP",
-            "valueOptions": {
-                "sourceType": "GlobalValue",
-                "sourceForm": "NoSafeLevel.esp|902"
-            }
-        },
-        {
-            "type": "switcher",
-            "text": "$NSL_STRONG_POISON",
-            "help": "$NSL_STRONG_POISON_HELP",
-            "valueOptions": {
-                "sourceType": "GlobalValue",
-                "sourceForm": "NoSafeLevel.esp|903"
-            }
         }
     ]
 }

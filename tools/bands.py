@@ -4,11 +4,11 @@
 
 Четыре вида полос:
   weapon   — оружие Fallout4.esm, условие GetIsID (цепочка через OR) на вкладке оружия атакующего;
-  creature — безоружные атаки существ Fallout4.esm с ненулевым уроном оружия (таракан 2, гуль 15, ...):
-             GetIsID оружия + диапазон UnarmedDamage атакующего. Калибровка показала, что урон такой
-             атаки = урон оружия + UnarmedDamage (светящийся таракан: 2 + 2), а UnarmedDamage у вариантов
-             одного существа разный (гули 0..90), поэтому одной полосы на оружие мало;
-  unarmed  — атаки существ с уроном оружия 0 (коготь смерти, кротокрыс, ...), диапазон UnarmedDamage;
+  creature — безоружные атаки существ Fallout4.esm: GetIsID оружия расы + диапазон UnarmedDamage атакующего.
+             Калибровка показала, что урон такой атаки = урон оружия + UnarmedDamage (светящийся таракан:
+             2 + 2), а UnarmedDamage у вариантов одного существа разный (гули 0..90, болотники 25..150),
+             поэтому одной полосы на оружие мало; близкие варианты объединены (AV_MERGE);
+  unarmed  — атаки существ DLC и модов: их оружия в Fallout4.esm нет, поэтому только диапазон UnarmedDamage;
   fallback — оружие DLC и модов (нет в NSL_KnownWeapons), категории по ключевым словам Fallout4.esm.
 
 Без изменений (ваниль) остаются: взрывчатка и всё, чей урон идёт через взрыв снаряда (множитель
@@ -30,7 +30,7 @@ EXPLOSIVE_KW = {'WeaponTypeExplosive', 'WeaponTypeGrenade', 'WeaponTypeMine', 'W
                 'WeaponTypeMissileLauncher', 'WeaponTypeFatman', 'WeaponTypeMolotov'}
 MELEE_KW = {'WeaponTypeMelee1H', 'WeaponTypeMelee2H', 'WeaponTypeHandToHand', 'WeaponTypeUnarmed'}
 FLAMER_KW = {'WeaponTypeFlamer', 'WeaponTypeCryolater'}
-SKIP_EDID = re.compile(r'(?i)^(test|aaa_|dummy|tutorial|vrworkshop)|dummy|_fake$|flamethrower|trap')
+SKIP_EDID = re.compile(r'(?i)^(test|aaa_|dummy|tutorial|vrworkshop)|dummy|_fake$|flamethrower|trap|suiciderbomb')
 # Дальние атаки существ, которые не помечены WeaponTypeUnarmed, но по сути — атака существа.
 CREATURE_RANGED = {'WeapBloatfly', 'WeapMirelurkQueenLeft', 'WeapMirelurkQueenRight', 'WeapMirelurkKing'}
 # Урон попадания, измеренный в игре, когда он не совпадает с записью оружия. Дутень: у WeapBloatfly урон 1,
@@ -38,13 +38,49 @@ CREATURE_RANGED = {'WeapBloatfly', 'WeapMirelurkQueenLeft', 'WeapMirelurkQueenRi
 # консоли, ×1/×4/×13 дают 30/27/26; откуда урон и его рост с уровнем, не найдено). При уроне 1 множитель
 # полосы тянул выстрел к «полу» с ошибкой в разы — дутень убивал с одного выстрела.
 MEASURED_HIT = {'WeapBloatfly': 27.0}
-# Гули: к нынешнему урону укуса добавляется доля максимального здоровья игрока — от слабейшего варианта
-# (наименьший UnarmedDamage) к сильнейшему линейно (решение 2026-10-12: гули били слишком слабо).
-GHOUL_WEAPONS = {'UnarmedFeralGhoul', 'UnarmedGlowingOne'}
-GHOUL_EXTRA_HP = (0.20, 0.50)
+# Доля здоровья: к удару добавляется доля максимального здоровья игрока, броня её не гасит. Сначала так били только
+# гули (2026-10-12, 0.20 у слабейшего варианта .. 0.50 у сильнейшего) — и только они были опасны. Прогон всех врагов
+# (tools/enemy_test.py, 2026-12-29, ур. 117, силовая броня) показал, что остальные лежат на «полу»: ~5% здоровья за
+# удар что у рейдера с кувалдой, что у бегемота. Теперь доля есть у всех, кто бьёт вблизи.
+# Числа подобраны по этому прогону: удар и темп атак -> за сколько враг убивает стоящего игрока. Кто и так убивал за
+# 2–4 с (королева и охотники болотников, бегемот с гидрантом, клинки штурмотрона), долю не получает.
+# Существа: линейно по урону атаки D между опорными точками.
+NATURAL_SHARE = [(0.0, 0.08), (5.0, 0.12), (15.0, 0.20), (50.0, 0.32), (105.0, 0.44), (200.0, 0.44)]
+# Существа DLC и модов: их различает только UnarmedDamage, а он у мелочи из Nuka-World завышен (рад-крыса до 200,
+# рой до 250, у когтя смерти — 175), поэтому доля сильных ниже.
+GENERIC_SHARE = [(0.0, 0.10), (15.0, 0.18), (50.0, 0.27), (75.0, 0.27), (110.0, 0.20), (145.0, 0.20), (300.0, 0.10)]
+# Свои точки. Гули — те же удары на ур. 117, что в 1.3.0: там доля 0.20..0.50 прибавлялась к урону, здесь корень из
+# суммы квадратов (NSL:Main.Combine), поэтому числа другие.
+GHOUL_SHARE = [(15.0, 0.25), (105.0, 0.60)]
+WEAPON_SHARE = {
+    'UnarmedFeralGhoul': GHOUL_SHARE, 'UnarmedGlowingOne': GHOUL_SHARE,
+    'UnarmedMirelurkQueen': [(0.0, 0.0)], 'UnarmedAssaultron': [(0.0, 0.0)], 'UnarmedLibertyPrime': [(0.0, 0.0)],
+    'UnarmedMirelurkHunter': [(0.0, 0.20)],              # главный урон — плевки
+}
+# Оружие ближнего боя (люди, супермутанты, роботы, синты): по урону в записи оружия.
+MELEE_SHARE = [(4.0, 0.10), (8.0, 0.18), (14.0, 0.23), (25.0, 0.27), (40.0, 0.25), (50.0, 0.0)]
+# Удар холодным оружием движок умножает на силу врага: рейдер ×1.71, супермутант ×1.90 (замер), модификации ещё до
+# ×1.8. Без этого «типичный урон» полосы занижен почти вдвое. На кулачное оружие и роботов не действует.
+STRENGTH_MULT = 1.75
+# Стрелковое — только то, которым враг почти не опасен: редкие одиночные выстрелы и слабые экземпляры (у синтов и
+# робоглаза урон оружия в игре в 2–5 раз ниже записи). Остальное стреляет достаточно больно.
+RANGED_SHARE = {
+    'PipeRevolver': 0.15, 'PipeBoltAction': 0.18, 'HuntingRifle': 0.14, 'GammaGun': 0.12,
+    'WeapEyebot': 0.14, 'WeapEyebotMM': 0.14, 'WeapBloatfly': 0.12,
+    'InstituteLaserGun': 0.07, 'SentryBotLeftMinigun': 0.05, 'SentryBotRightMinigun': 0.05,
+    'Protectron01LeftArmLaserGun': 0.08, 'Protectron01RightArmLaserGun': 0.08, 'Protectron01LeftArmLaserGunBlue': 0.08,
+    'Protectron02RightArmLaserGun': 0.08, 'Protectron02HeadLaser': 0.08,
+}
+# Силовые удары с множителем в данных расы (RACE ATKD: ×1.5–2), у остальных существ они без множителя.
+POWER_ATTACK_WEAPONS = {'UnarmedDeathclaw', 'UnarmedDogmeat', 'UnarmedMutantHound', 'UnarmedGorilla', 'UnarmedHuman',
+                        'UnarmedSuperMutant', 'UnarmedPowerArmor', 'SynthMelee'}
+# Варианты существа с близким уроном — одна полоса: отношение крайних не больше этого.
+AV_MERGE = 1.35
+SAME_CREATURE = {'UnarmedStingwingNoPoison': 'UnarmedStingwing'}      # то же существо, другое оружие
 # «Безоружные» атаки людей: их урон с уровнем не растёт, им K нужен, как оружию.
 HUMAN_UNARMED = {'UnarmedHuman', 'UnarmedSuperMutant', 'UnarmedPowerArmor', 'BoxingGlove', 'Knuckles',
-                 'PowerFist', 'DeathclawGauntlet'}
+                 'PowerFist', 'DeathclawGauntlet', 'SynthMelee'}
+MELEE_ANIM_MAX = 6                      # DNAM Animation Type: 0..6 — кулаки, клинки, дубины, двуручное; 9 — стрелковое
 
 
 def is_creature(w):
@@ -57,20 +93,21 @@ ROBOT_FLAMER = re.compile(r'(?i)flamer')
 MIN_HIT, MAX_HIT = 3.0, 400.0
 
 # Доля «пола» на одно попадание (PLAN.md, c_тип).
-FLOOR_COEF = {'1': 1.0, 'A': 0.3, 'F': 0.1}
-ATTACK_NAMES = {'1': 'single', 'A': 'auto', 'S': 'shotgun', 'F': 'flamer'}
+FLOOR_COEF = {'1': 1.0, 'M': 1.0, 'A': 0.3, 'F': 0.1}
+ATTACK_NAMES = {'1': 'single', 'M': 'melee', 'A': 'auto', 'S': 'shotgun', 'F': 'flamer'}
 
 # Границы полос по урону одного попадания (геометрически, шаг ~1.4).
 WEAPON_EDGES = [0.5, 1.5, 3, 4.2, 5.9, 8.2, 11.5, 16, 22.5, 31.5, 44, 62, 86, 121, 169, 237, 400]
-UNARMED_EDGES = [0.5, 1.5, 3.5, 6.5, 9, 12.5, 17.5, 22.5, 27.5, 32.5, 37.5, 42.5, 47.5, 57.5, 72.5,
-                 87.5, 110, 145, 190, 300, 10000]
+UNARMED_EDGES = [0.5, 7, 13, 20, 28, 38, 52, 70, 90, 115, 145, 190, 300, 10000]
+# Существа DLC, у которых весь урон в оружии (робомозг 25, брамилафф 75), UnarmedDamage у них 0.
+UNARMED_ZERO_HIT = 40.0
 
 CREATURE_AV_MAX = 10000.0
 
 # Запасные категории: (имя, вид урона, тип атаки, типичный урон за попадание,
 #   [группы условий: список ключевых слов через OR, «!» — ключевого слова нет]).
 FALLBACKS = [
-    ('melee', 'phys', '1', 25.0, [['WeaponTypeMelee1H', 'WeaponTypeMelee2H', 'WeaponTypeHandToHand']]),
+    ('melee', 'phys', 'M', 20.0, [['WeaponTypeMelee1H', 'WeaponTypeMelee2H', 'WeaponTypeHandToHand']]),
     ('heavy', 'phys', 'A', 15.0, [['WeaponTypeHeavyGun'], ['!WeaponTypeMelee1H'], ['!WeaponTypeMelee2H']]),
     ('energy', 'energy', '1', 25.0, [['WeaponTypeLaser', 'WeaponTypePlasma', 'WeaponTypeAlienBlaster',
                                        'WeaponTypeGammaGun'], ['!WeaponTypeHeavyGun'], ['!WeaponTypeMelee1H'],
@@ -80,8 +117,13 @@ FALLBACKS = [
                                  ['!WeaponTypeHeavyGun']]),
     ('ballistic', 'phys', '1', 35.0, [['WeaponTypeBallistic'], ['!WeaponTypeAutomatic'], ['!WeaponTypeShotgun'],
                                       ['!WeaponTypeHeavyGun']]),
+    # Пилы и клешни роботов Automatron: у оружия нет ни одного ключевого слова типа, ближний бой узнаём по
+    # состоянию атакующего (IsMeleeAttacking).
+    ('melee_plain', 'phys', 'M', 20.0, [['!WeaponTypeMelee1H'], ['!WeaponTypeMelee2H'], ['!WeaponTypeHandToHand'],
+                                        ['!WeaponTypeBallistic'], ['!WeaponTypeLaser'], ['!WeaponTypePlasma']]),
 ]
 FALLBACK_PELLETS = 8
+FALLBACK_SHARE = {'energy': 0.08}       # лазеры роботов Automatron
 # Для запасных категорий: оружия нет в NSL_KnownWeapons и это не взрывчатка и не атака существа.
 FALLBACK_EXCLUDE = sorted(EXPLOSIVE_KW | {'WeaponTypeUnarmed'})
 
@@ -109,6 +151,20 @@ def gmean(values):
     return math.exp(sum(math.log(v) for v in values) / len(values))
 
 
+def share(points, value):
+    """Доля здоровья по ломаной points; за краями — крайние значения."""
+    if value <= points[0][0]:
+        return points[0][1]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if value <= x1:
+            return y0 + (y1 - y0) * (value - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def creature_share(edid, damage):
+    return round(share(WEAPON_SHARE.get(edid, NATURAL_SHARE), damage), 4)
+
+
 def bin_index(edges, value):
     for i in range(len(edges) - 1):
         if edges[i] <= value < edges[i + 1]:
@@ -131,8 +187,6 @@ def classify(w):
         return 'service/test', None, None, 0, 0
     if ROBOT_FLAMER.search(w['edid'] or '') and not kw & FLAMER_KW:
         return 'robot flamer', None, None, 0, 0
-    if 'WeaponTypeUnarmed' in kw and w['base'] <= 0 and not w['types']:
-        return 'unarmed (UnarmedDamage)', None, None, 0, 0
     hit = (phys + energy) / n
     # Атаки существ бывают слабыми по-настоящему (таракан — 2), им нижний порог не нужен.
     creature = 'WeaponTypeUnarmed' in kw or w['edid'] in CREATURE_RANGED
@@ -140,8 +194,10 @@ def classify(w):
     if hit < min_hit or hit > MAX_HIT:
         return 'damage %.1f' % hit, None, None, 0, 0
     dtype = 'phys' if energy <= 0 else ('energy' if phys <= 0 else 'mixed')
-    if kw & MELEE_KW:
+    if is_creature(w):
         attack = '1'
+    elif kw & MELEE_KW or w['anim_type'] <= MELEE_ANIM_MAX:
+        attack = 'M'
     elif kw & FLAMER_KW:
         attack = 'F'
     elif n > 1:
@@ -162,73 +218,98 @@ def build():
     creatures = load_creatures()
     groups = defaultdict(list)
     creature_groups = defaultdict(list)
+    race_avs = {w['edid']: creatures[('Fallout4.esm', w['id'])] for w in weapons
+                if w['file'] == 'Fallout4.esm' and ('Fallout4.esm', w['id']) in creatures}
     skipped = defaultdict(list)
     known = []
     for w in weapons:
         if w['file'] != 'Fallout4.esm':
             continue
         known.append(w['id'])
+        race_weapon = SAME_CREATURE.get(w['edid'], w['edid'])
+        if race_weapon in race_avs and w['edid'] not in CREATURE_RANGED and w['edid'] not in HUMAN_UNARMED:
+            creature_groups[race_weapon].append(w)
+            continue
         why, dtype, attack, ph, en = classify(w)
         if why:
             skipped[why].append(w['edid'])
             continue
-        race_avs = creatures.get(('Fallout4.esm', w['id']))
-        if race_avs is not None and is_creature(w) and dtype == 'phys' and w['edid'] not in CREATURE_RANGED:
-            creature_groups[ph].append((w, race_avs))
-            continue
         pellets = max(1, w['num_proj']) if attack == 'S' else 1
         b = bin_index(WEAPON_EDGES, ph + en)
-        groups[(dtype, attack, pellets, is_creature(w), b)].append((w, ph, en))
+        extra = share(MELEE_SHARE, ph + en) if attack == 'M' else RANGED_SHARE.get(w['edid'], 0.0)
+        strong = attack == 'M' and bool(MELEE_KW - {'WeaponTypeHandToHand', 'WeaponTypeUnarmed'} & set(w['keywords'])
+                                        and not set(w['keywords']) & {'WeaponTypeHandToHand', 'WeaponTypeUnarmed'})
+        if strong:
+            ph *= STRENGTH_MULT
+        # Ближний бой: доля полосы — средняя; у стрелкового доли назначены поимённо, поэтому входят в ключ.
+        groups[(dtype, attack, pellets, is_creature(w), b, strong, 0.0 if attack == 'M' else extra)].append(
+            (w, ph, en, extra))
 
     bands = []
-    for (dtype, attack, pellets, creature, b), members in sorted(groups.items()):
+    for (dtype, attack, pellets, creature, _bin, _strong, _share), members in sorted(groups.items()):
         ph = gmean([m[1] for m in members])
         en = gmean([m[2] for m in members])
         name = '%s%s_%s%s_%g' % ('creature_' if creature else '', dtype, ATTACK_NAMES[attack],
                                  pellets if attack == 'S' else '', round(ph + en, 1))
+        if any(x['name'] == name for x in bands):
+            name += '_s'                                          # та же группа, но со своей долей здоровья
         bands.append({'kind': 'weapon', 'name': name, 'dtype': dtype, 'phys': round(ph, 2), 'energy': round(en, 2),
                       'floor_coef': round(floor_coef(attack, pellets), 4), 'k_weight': 0.0 if creature else 1.0,
+                      'extra_hp': round(sum(m[3] for m in members) / len(members), 4),
                       'weapons': sorted(m[0]['id'] for m in members),
                       'edids': sorted(m[0]['edid'] for m in members)})
 
-    for base, members in sorted(creature_groups.items()):
+    for race_weapon, members in sorted(creature_groups.items()):
         # Сплошные диапазоны UnarmedDamage: границы посередине между встречающимися значениями,
         # чтобы вариант с непредусмотренным значением (моды) попал в ближайшую полосу, а не выпал.
-        avs = sorted({v for _, values in members for v in values})
-        ghoul = all(m[0]['edid'] in GHOUL_WEAPONS for m in members)
-        for i, v in enumerate(avs):
-            lo = 0.0 if i == 0 else (avs[i - 1] + v) / 2
-            hi = CREATURE_AV_MAX if i == len(avs) - 1 else (v + avs[i + 1]) / 2
-            extra = 0.0
-            if ghoul:
-                t = (v - avs[0]) / (avs[-1] - avs[0]) if len(avs) > 1 else 0.0
-                extra = round(GHOUL_EXTRA_HP[0] + t * (GHOUL_EXTRA_HP[1] - GHOUL_EXTRA_HP[0]), 4)
-            bands.append({'kind': 'creature', 'name': 'creature_%g_av%g' % (base, v), 'dtype': 'phys',
-                          'phys': round(base + v, 2), 'energy': 0.0, 'floor_coef': 1.0, 'k_weight': 0.0,
-                          'extra_hp': extra, 'lo': lo, 'hi': hi, 'weapons': sorted(m[0]['id'] for m in members),
-                          'edids': sorted(m[0]['edid'] for m in members)})
+        base = next(m['base'] for m in members if m['edid'] == race_weapon)
+        clusters = []
+        for av in sorted(set(race_avs[race_weapon])):
+            if base + av <= 0:
+                continue                                          # заготовки без урона
+            if clusters and base + av <= AV_MERGE * (base + clusters[-1][0]):
+                clusters[-1].append(av)
+            else:
+                clusters.append([av])
+        for i, avs in enumerate(clusters):
+            lo = 0.0 if i == 0 else (clusters[i - 1][-1] + avs[0]) / 2
+            hi = CREATURE_AV_MAX if i == len(clusters) - 1 else (avs[-1] + clusters[i + 1][0]) / 2
+            hit = gmean([base + av for av in avs])
+            bands.append({'kind': 'creature', 'name': '%s_%g' % (race_weapon.replace('Unarmed', ''), round(hit)),
+                          'dtype': 'phys', 'phys': round(hit, 2), 'energy': 0.0, 'floor_coef': 1.0, 'k_weight': 0.0,
+                          'extra_hp': creature_share(race_weapon, hit), 'lo': lo, 'hi': hi, 'avs': avs,
+                          'weapons': sorted(m['id'] for m in members), 'edids': sorted(m['edid'] for m in members)})
 
-    for i in range(len(UNARMED_EDGES) - 1):
-        lo, hi = UNARMED_EDGES[i], UNARMED_EDGES[i + 1]
-        rep = math.sqrt(lo * hi) if hi < 1000 else lo * 1.2     # последняя полоса открыта сверху
-        bands.append({'kind': 'unarmed', 'name': 'unarmed_%g_%g' % (lo, hi), 'dtype': 'phys',
-                      'phys': round(rep, 2), 'energy': 0.0, 'floor_coef': 1.0, 'k_weight': 0.0, 'lo': lo, 'hi': hi})
+    for lo, hi in [(-1.0, UNARMED_EDGES[0])] + list(zip(UNARMED_EDGES, UNARMED_EDGES[1:])):
+        if lo < 0:
+            rep = UNARMED_ZERO_HIT
+        else:
+            rep = math.sqrt(lo * hi) if hi < 1000 else lo * 1.2     # последняя полоса открыта сверху
+        bands.append({'kind': 'unarmed', 'name': 'unarmed_%g_%g' % (max(lo, 0), hi), 'dtype': 'phys',
+                      'phys': round(rep, 2), 'energy': 0.0, 'floor_coef': 1.0, 'k_weight': 0.0,
+                      'extra_hp': round(share(GENERIC_SHARE, rep), 4), 'lo': lo, 'hi': hi})
 
-    # Оружие-«атаки существ» с ненулевым базовым уроном: из полос UnarmedDamage их исключаем,
-    # они уже в полосах оружия (или пропущены как служебные).
-    unarmed_with_base = sorted(w['id'] for w in weapons
-                               if w['file'] == 'Fallout4.esm' and 'WeaponTypeUnarmed' in w['keywords']
-                               and (w['base'] > 0 or w['types']))
+    # Оружие «без оружия» из Fallout4.esm: у него свои полосы (или оно пропущено как служебное), из полос unarmed
+    # его исключаем. UnarmedDefault — общее на случай, если у расы своего нет, остаётся в unarmed.
+    unarmed_known = sorted(w['id'] for w in weapons
+                           if w['file'] == 'Fallout4.esm' and 'WeaponTypeUnarmed' in w['keywords']
+                           and w['edid'] != 'UnarmedDefault')
 
     for name, dtype, attack, hit, groups_kw in FALLBACKS:
         pellets = FALLBACK_PELLETS if attack == 'S' else 1
+        extra = share(MELEE_SHARE, hit) if attack == 'M' else FALLBACK_SHARE.get(name, 0.0)
+        if name == 'melee':
+            hit *= STRENGTH_MULT
         bands.append({'kind': 'fallback', 'name': 'fallback_' + name, 'dtype': dtype,
                       'phys': hit if dtype == 'phys' else 0.0, 'energy': hit if dtype == 'energy' else 0.0,
                       'floor_coef': round(floor_coef(attack, pellets), 4), 'k_weight': 1.0,
+                      'extra_hp': round(extra, 4), 'melee_attack': name == 'melee_plain',
                       'keywords': groups_kw})
 
-    return {'bands': bands, 'known': sorted(known), 'unarmed_with_base': unarmed_with_base,
+    return {'bands': bands, 'known': sorted(known), 'unarmed_known': unarmed_known,
             'fallback_exclude': FALLBACK_EXCLUDE,
+            'power_attack_weapons': sorted(w['id'] for w in weapons if w['file'] == 'Fallout4.esm'
+                                           and w['edid'] in POWER_ATTACK_WEAPONS),
             'skipped': {k: sorted(v) for k, v in skipped.items()}}
 
 
@@ -242,8 +323,9 @@ def main():
     print('полос: %d (%s), известного оружия: %d' % (len(data['bands']), dict(kinds), len(data['known'])))
     for b in data['bands']:
         if b['kind'] in ('weapon', 'creature'):
-            print('  %-26s физ %6.1f энерг %6.1f пол x%-6s %2d: %s' % (
-                b['name'], b['phys'], b['energy'], b['floor_coef'], len(b['weapons']), ', '.join(b['edids'][:6])))
+            print('  %-26s физ %6.1f энерг %6.1f пол x%-6s доля %.2f %2d: %s' % (
+                b['name'], b['phys'], b['energy'], b['floor_coef'], b.get('extra_hp', 0.0), len(b['weapons']),
+                ', '.join(b['edids'][:6])))
     for why, names in data['skipped'].items():
         print('  пропущено (%s): %d — %s' % (why, len(names), ', '.join(names[:8])))
 

@@ -19,9 +19,13 @@ Scriptname NSL:Main extends Quest
 ; каждая целая часть ванильной силовой брони снижает его на 0.05 (EnchPA_ReducePADamageMult), полный
 ; костюм — 0.7. Мод компенсирует ровно эти 0.7: в целой силовой броне урон такой же, как в обычной
 ; броне с тем же DR, каждая сломанная часть добавляет урона (PA_REFERENCE).
-; Гули: к их укусу добавляется доля максимального здоровья игрока (BandExtraHP, 0.2 у слабейшего варианта
-; .. 0.5 у сильнейшего), броня её не гасит. Цель задаётся в единицах до множителя сложности после брони
-; (fDiffMultHPToPC*), поэтому доля делится на него.
+; Доля здоровья (BandExtraHP): удар существ и оружия ближнего боя снимает не меньше доли максимального здоровья
+; игрока, у сильных врагов больше; броня её не гасит, поэтому враг опасен на любом уровне и в любой броне (до 1.4.0
+; так били только гули). Урон по формуле и доля складываются как корень из суммы квадратов: на высоких уровнях решает
+; доля, а там, где враг и так бьёт больно (низкие уровни), она почти ничего не добавляет. Цель задаётся в единицах до
+; множителя сложности после брони (fDiffMultHPToPC*), поэтому доля делится на него.
+; Силовой удар движок умножает до брони (у людей ×1.5, у когтя смерти ×2), это легло бы и на долю здоровья и убивало
+; бы сразу; его смягчает отдельная запись перка с постоянным множителем (tools/gen_esp.py, POWER_ATTACK_MULT).
 ;
 ; Яд дутня и кровососа (их ванильный яд — 25 и 15 HP за 5 с): каждое попадание добавляет своё отравление на
 ; POISON_SHARE максимального здоровья за POISON_DURATION секунд, отравления складываются. «Уровень угрозы»
@@ -59,8 +63,6 @@ ActorValue Property PoisonResist Auto Const Mandatory
 Race Property BloatflyRace Auto Const Mandatory
 Race Property BloodbugRace Auto Const Mandatory
 ActorValue Property NSL_PoisonRate Auto Const Mandatory
-GlobalVariable Property NSL_StrongGhouls Auto Const Mandatory   ; MCM: надбавка гулям
-GlobalVariable Property NSL_StrongPoison Auto Const Mandatory   ; MCM: яд дутня и кровососа
 Spell[] Property PoisonSpells Auto Const Mandatory
 MagicEffect[] Property PoisonEffects Auto Const Mandatory
 
@@ -71,7 +73,7 @@ Float[] Property BandPhys Auto Const Mandatory
 Float[] Property BandEnergy Auto Const Mandatory
 Float[] Property BandFloorCoef Auto Const Mandatory
 Float[] Property BandKWeight Auto Const Mandatory    ; 0 — атака существа: её урон и так растёт с уровнем, K не нужен
-Float[] Property BandExtraHP Auto Const Mandatory    ; доля макс. здоровья игрока сверх урона полосы (гули)
+Float[] Property BandExtraHP Auto Const Mandatory    ; доля макс. здоровья игрока сверх урона полосы
 String[] Property BandName Auto Const Mandatory
 Float[] Property KLevel Auto Const Mandatory
 Float[] Property KValue Auto Const Mandatory
@@ -90,6 +92,7 @@ Float Property PA_REFERENCE = 0.7 AutoReadOnly      ; PADamageMult целой в
 Float Property HP_REF_BASE = 105.0 AutoReadOnly     ; HP при ВЫН 5: 80 + 5·5 + (L − 1)·(2.5 + 5/2)
 Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
+Float Property APPLY_STEP = 0.005 AutoReadOnly      ; 0.5% — меньше в бою не заметить
 Float Property POISON_SHARE = 0.5 AutoReadOnly      ; одно отравление дутня/кровососа — доля макс. здоровья (было 0.75)
 Float Property POISON_DURATION = 5.0 AutoReadOnly   ; как у ванильного яда; = длительность в EFIT NSL_PoisonSpell*
 Float Property POISON_BASE_MAGNITUDE = 1.0 AutoReadOnly   ; магнитуда в EFIT NSL_PoisonSpell*, HP/с
@@ -108,6 +111,10 @@ String Property LOG_PATH = ".\\Data\\NoSafeLevel\\" AutoReadOnly
 String Property LOG_FILE = "NoSafeLevel.log" AutoReadOnly
 Int Property MAX_LOG_LINES = 400 AutoReadOnly
 
+; Только для прогона врагов (NSL:EnemyTest): тест даёт игроку большой запас здоровья, а доли от максимального
+; здоровья должны считаться от настоящего. 0 — не задано.
+Float Property TestMaxHP = 0.0 Auto Hidden
+
 Actor Player
 Bool Calculated
 Int LastLevel
@@ -120,7 +127,7 @@ Float LastPA
 Bool LastInPA
 Float LastMaxHP
 Float LastPost
-Float LastGhouls
+Float[] BandMult                                     ; множители полос, уже записанные в AV
 Actor LastPoisonAttacker
 Float LastPoisonTime
 Int NextPoisonSlot
@@ -188,13 +195,11 @@ Function Check()
     Bool inPA = Player.IsInPowerArmor()
     Float maxHP = MaxHealth()
     Float post = DifficultyPostMult()
-    Float ghouls = NSL_StrongGhouls.GetValue()
     If !Calculated || level != LastLevel || Math.abs(dr - LastDR) > 0.5 || Math.abs(er - LastER) > 0.5 \
             || threat != LastThreat || enabled != LastEnabled || pre != LastPre || pa != LastPA || inPA != LastInPA \
-            || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost || ghouls != LastGhouls
-        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post, ghouls >= 0.5)
+            || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost
+        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post)
         Calculated = true
-        LastGhouls = ghouls
         LastMaxHP = maxHP
         LastPost = post
         LastLevel = level
@@ -245,6 +250,9 @@ EndFunction
 
 ; Максимальное здоровье игрока (текущее / доля; у мёртвого — базовое).
 Float Function MaxHealth()
+    If TestMaxHP > 0.0
+        Return TestMaxHP
+    EndIf
     Float pct = Player.GetValuePercentage(Health)
     If pct > 0.001
         Return Player.GetValue(Health) / pct
@@ -257,14 +265,22 @@ Float Function ThreatScale()
 EndFunction
 
 ; afPA — PADamageMult (движок умножает на него урон до брони), abInPA — игрок в силовой броне,
-; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони, abGhouls — надбавка гулям.
+; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони.
 Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEnabled, Float afPre, Float afPA, \
-        Bool abInPA, Float afMaxHP, Float afPost, Bool abGhouls)
+        Bool abInPA, Float afMaxHP, Float afPost)
     Int n = BandAV.Length
     Int i = 0
+    If !Calculated || BandMult == None || BandMult.Length != n
+        BandMult = new Float[0]
+        While i < n
+            BandMult.Add(-1.0)                       ; неизвестно — записать в любом случае
+            i += 1
+        EndWhile
+        i = 0
+    EndIf
     If afEnabled < 0.5
         While i < n
-            Player.SetValue(BandAV[i], 0.0)
+            Apply(i, 1.0)
             i += 1
         EndWhile
         Return
@@ -279,10 +295,7 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
     If abInPA
         s *= afPA / PA_REFERENCE
     EndIf
-    Float extraScale = 0.0
-    If abGhouls
-        extraScale = afMaxHP * s / afPost
-    EndIf
+    Float extraScale = afMaxHP * s / afPost
     Float ph
     Float en
     Float total
@@ -302,14 +315,23 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
             If kind == KIND_PHYS || kind == KIND_MIXED
                 y = SolvePhys(ph, q, s, afPre, afDR, afPA, BandExtraHP[i] * extraScale)
             ElseIf kind == KIND_ENERGY
-                y = SolveEnergy(en, q, s, afPre, afER, afPA)
-            Else
-                y = SolveEnergy(en, q, s, afPre, afER, afPA) / SolvePhys(ph, q, s, afPre, afDR, afPA, 0.0)
+                y = SolveEnergy(en, q, s, afPre, afER, afPA, BandExtraHP[i] * extraScale)
+            Else                                     ; доля здоровья уже в физической части этой же полосы
+                y = SolveEnergy(en, q, s, afPre, afER, afPA, 0.0) \
+                    / SolvePhys(ph, q, s, afPre, afDR, afPA, BandExtraHP[i] * extraScale)
             EndIf
         EndIf
-        Player.SetValue(BandAV[i], y - 1.0)
+        Apply(i, y)
         i += 1
     EndWhile
+EndFunction
+
+; Множитель полосы -> AV. Полос больше сотни, поэтому заметно не изменившиеся не переписываются.
+Function Apply(Int aiBand, Float afMult)
+    If Math.abs(BandMult[aiBand] - afMult) > APPLY_STEP * afMult
+        Player.SetValue(BandAV[aiBand], afMult - 1.0)
+        BandMult[aiBand] = afMult
+    EndIf
 EndFunction
 
 ; K(L): кусочно-линейно по таблице, за её пределами — по крайним отрезкам.
@@ -355,19 +377,28 @@ Float Function InvertArmor(Float afTarget, Float afResist)
     Return x
 EndFunction
 
+; Урон по формуле и доля здоровья вместе (см. шапку): преобладает больший.
+Float Function Combine(Float afFormula, Float afShare)
+    If afShare <= 0.0
+        Return afFormula
+    EndIf
+    Return Math.sqrt(afFormula * afFormula + afShare * afShare)
+EndFunction
+
 ; Физический урон: множитель действует до брони. afPA — множитель силовой брони, движок применяет его
-; до брони вместе с нашим, цель он не меняет. afExtra — добавка к цели после брони (гули).
+; до брони вместе с нашим, цель он не меняет. afExtra — доля здоровья, урон после брони.
 Float Function SolvePhys(Float afDamage, Float afScale, Float afThreat, Float afPre, Float afResist, Float afPA, \
         Float afExtra)
     Float paper = afScale * afDamage * afPre
-    Float target = afThreat * paper * SoftCoef(paper, afResist) + afExtra
+    Float target = Combine(afThreat * paper * SoftCoef(paper, afResist), afExtra)
     Return InvertArmor(target, afResist) / (afDamage * afPre * afPA)
 EndFunction
 
 ; Энергоурон: коэффициент брони движок берёт от базового урона, множители ложатся поверх.
-Float Function SolveEnergy(Float afDamage, Float afScale, Float afThreat, Float afPre, Float afResist, Float afPA)
+Float Function SolveEnergy(Float afDamage, Float afScale, Float afThreat, Float afPre, Float afResist, Float afPA, \
+        Float afExtra)
     Float paper = afScale * afDamage * afPre
-    Float target = afThreat * paper * SoftCoef(paper, afResist)
+    Float target = Combine(afThreat * paper * SoftCoef(paper, afResist), afExtra)
     Return target / (afDamage * afPre * afPA * Coef(afDamage, afResist))
 EndFunction
 
@@ -582,8 +613,7 @@ EndFunction
 Function LogState()
     Log("state level=" + LastLevel + " DR=" + LastDR + " ER=" + LastER + " threat=" + LastThreat \
         + " enabled=" + LastEnabled + " pre=" + LastPre + " PA=" + LastInPA + " PADamageMult=" + LastPA \
-        + " K=" + KFor(LastLevel) + " maxHP=" + LastMaxHP + " post=" + LastPost + " ghouls=" + LastGhouls \
-        + " poison=" + NSL_StrongPoison.GetValue())
+        + " K=" + KFor(LastLevel) + " maxHP=" + LastMaxHP + " post=" + LastPost)
     Int i = 0
     String line = "bands"
     While i < BandAV.Length
@@ -602,7 +632,7 @@ Event OnHit(ObjectReference akTarget, ObjectReference akAggressor, Form akSource
         bool abPowerAttack, bool abSneakAttack, bool abBashAttack, bool abHitBlocked, string asMaterialName)
     RegisterForHitEvent(Player)                      ; сразу: событие одноразовое, следующее попадание не потерять
     Actor attacker = akAggressor as Actor
-    If attacker && (akSource as Weapon) && NSL_Enabled.GetValue() >= 0.5 && NSL_StrongPoison.GetValue() >= 0.5
+    If attacker && (akSource as Weapon) && NSL_Enabled.GetValue() >= 0.5
         Race r = attacker.GetRace()
         If r == BloatflyRace || r == BloodbugRace
             AddPoison(attacker)
