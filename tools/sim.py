@@ -19,7 +19,6 @@ K_LEVELS = [4.0, 15.0, 30.0, 50.0, 80.0]
 K_VALUES = [0.89, 1.08, 1.20, 1.38, 1.76]
 PRE, POST = 2.0, 2.0          # Выживание
 Q_MAX = 20.0
-PA_REFERENCE = 0.7            # PADamageMult целой ванильной силовой брони
 POWER_ATTACK_MULT = 0.7       # gen_esp.py: силовой удар ближнего боя
 
 
@@ -92,15 +91,14 @@ def target(p, q, s, pre, r):
     return s * paper * soft(paper, r)
 
 
-def threat_scale(threat, pa=None):
-    """s: «Уровень угрозы» и, в силовой броне, сломанные части (PADamageMult / 0.7)."""
-    s = 2 ** ((threat - 5) / 4)
-    return s * pa / PA_REFERENCE if pa else s
+def threat_scale(threat):
+    """s: «Уровень угрозы». PADamageMult силовой брони компенсируется целиком, в s не входит."""
+    return 2 ** ((threat - 5) / 4)
 
 
 def hit(b, level, dr, er, h, threat=5, pa=None, power=1.0):
     """Удар полосы b по игроку с макс. здоровьем h, доля здоровья; power — силовой удар (множитель до брони)."""
-    s, m = threat_scale(threat, pa), pa or 1.0
+    s, m = threat_scale(threat), pa or 1.0
     total = b['phys'] + b['energy']
     q = scale(level, total, b['floor_coef'], b['k_weight'])
     extra = b.get('extra_hp', 0.0) * h * s / POST
@@ -124,7 +122,7 @@ def main():
                   (80, 400, 350, 9, None), (75, 1890, 1460, 5, 0.70), (75, 1620, 1250, 5, 0.75), (75, 1890, 1460, 5, None)]
     worst = 0.0
     for level, dr, er, threat, pa in situations:
-        s, m = threat_scale(threat, pa), pa or 1.0
+        s, m = threat_scale(threat), pa or 1.0
         for b in bands.values():
             p = b['phys'] or b['energy']
             dtype = 'energy' if b['dtype'] == 'energy' else 'phys'
@@ -149,7 +147,7 @@ def main():
              ('дутень', by_weapon('WeapBloatfly')),
              ('кротокрыс (5)', by_unarmed(5)), ('коготь смерти (105)', by_unarmed(105))]
     for level, dr, er, threat, pa in situations:
-        s, m = threat_scale(threat, pa), pa or 1.0
+        s, m = threat_scale(threat), pa or 1.0
         cells = []
         for label, b in cases:
             p = b['phys'] or b['energy']
@@ -176,7 +174,7 @@ def main():
                  for st in states]
         print('  %-20s доля %.2f  %s' % (b['name'], b['extra_hp'], '   '.join(cells)))
         for st in states:                                        # обратная задача с долей здоровья
-            sc, m = threat_scale(5, st[5]), st[5] or 1.0
+            sc, m = threat_scale(5), st[5] or 1.0
             if b['dtype'] == 'phys':
                 q = scale(st[1], b['phys'], b['floor_coef'], b['k_weight'])
                 want = math.hypot(target(b['phys'], q, sc, PRE, st[2]), b['extra_hp'] * st[4] * sc / POST)

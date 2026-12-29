@@ -32,8 +32,9 @@ in full: the design notes are in Russian (`ANALYSIS.md`, `PLAN.md`), the details
   weapon says 1, a level 75 bloatfly shot hits for ~27: measured in game, used as the band damage).
 - **Power armor.** The vanilla `PowerArmorPerk` multiplies incoming damage before armor by the player's
   `PADamageMult`; every intact piece of vanilla power armor lowers it by 0.05 (`EnchPA_ReducePADamageMult`),
-  a full suit gives 0.7. The script compensates exactly 0.7: a full suit protects like ordinary armor with
-  the same DR, every broken piece adds damage (x `PADamageMult` / 0.7).
+  a full suit gives 0.7. The script compensates it in full: power armor protects like ordinary armor with
+  the same DR. Broken pieces get no extra penalty from the mod (they did in 1.2.0-1.3.0): the engine itself counts a
+  hit on a broken piece as a hit without any armor, 2.5-3 times stronger than usual.
 - **Share of health** (`BandExtraHP`; only feral ghouls in 1.3.0, everyone who hits up close since 1.4.0): a hit
   also takes a share of the player's max health that armor doesn't reduce. It grows with the attack's damage:
   0.08-0.44 for base-game creatures (ghouls 0.25-0.60), 0.10-0.27 for DLC creatures, 0.10-0.27 for melee weapons;

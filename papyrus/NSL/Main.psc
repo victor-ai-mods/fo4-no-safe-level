@@ -17,8 +17,9 @@ Scriptname NSL:Main extends Quest
 ; второе сокращается, первое учитывается как afPre.
 ; Силовая броня: ванильный перк PowerArmorPerk умножает входящий урон до брони на PADamageMult игрока,
 ; каждая целая часть ванильной силовой брони снижает его на 0.05 (EnchPA_ReducePADamageMult), полный
-; костюм — 0.7. Мод компенсирует ровно эти 0.7: в целой силовой броне урон такой же, как в обычной
-; броне с тем же DR, каждая сломанная часть добавляет урона (PA_REFERENCE).
+; костюм — 0.7. Мод компенсирует этот множитель целиком: в силовой броне урон такой же, как в обычной
+; броне с тем же DR. За сломанные части мод не наказывает (в 1.2.0–1.3.0 наказывал): движок сам считает
+; попадание в сломанную часть совсем без брони, это удар в 2.5–3 раза сильнее обычного.
 ; Доля здоровья (BandExtraHP): удар существ и оружия ближнего боя снимает не меньше доли максимального здоровья
 ; игрока, у сильных врагов больше; броня её не гасит, поэтому враг опасен на любом уровне и в любой броне (до 1.4.0
 ; так били только гули). Урон по формуле и доля складываются как корень из суммы квадратов: на высоких уровнях решает
@@ -88,7 +89,6 @@ Float Property MAX_COEF = 0.99 AutoReadOnly
 Float Property ARMOR_EFFECT = 0.75 AutoReadOnly     ; броня гасит на четверть меньше
 Float Property FLOOR_DIVISOR = 16.0 AutoReadOnly    ; Пол = HP_эталон / 16: без брони на Выживании 4 попадания
 Float Property Q_MAX = 20.0 AutoReadOnly            ; потолок Q/P: ошибка в типичном уроне полосы не станет убийством
-Float Property PA_REFERENCE = 0.7 AutoReadOnly      ; PADamageMult целой ванильной силовой брони (6 частей по 0.05)
 Float Property HP_REF_BASE = 105.0 AutoReadOnly     ; HP при ВЫН 5: 80 + 5·5 + (L − 1)·(2.5 + 5/2)
 Float Property HP_REF_PER_LEVEL = 5.0 AutoReadOnly
 Float Property POLL_INTERVAL = 3.0 AutoReadOnly
@@ -198,7 +198,7 @@ Function Check()
     If !Calculated || level != LastLevel || Math.abs(dr - LastDR) > 0.5 || Math.abs(er - LastER) > 0.5 \
             || threat != LastThreat || enabled != LastEnabled || pre != LastPre || pa != LastPA || inPA != LastInPA \
             || Math.abs(maxHP - LastMaxHP) > 1.0 || post != LastPost
-        Recalc(level, dr, er, threat, enabled, pre, pa, inPA, maxHP, post)
+        Recalc(level, dr, er, threat, enabled, pre, pa, maxHP, post)
         Calculated = true
         LastMaxHP = maxHP
         LastPost = post
@@ -264,10 +264,10 @@ Float Function ThreatScale()
     Return Math.pow(2.0, (NSL_ThreatLevel.GetValue() - 5.0) / 4.0)
 EndFunction
 
-; afPA — PADamageMult (движок умножает на него урон до брони), abInPA — игрок в силовой броне,
+; afPA — PADamageMult (движок умножает на него урон до брони),
 ; afMaxHP — максимальное здоровье игрока, afPost — множитель сложности после брони.
 Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEnabled, Float afPre, Float afPA, \
-        Bool abInPA, Float afMaxHP, Float afPost)
+        Float afMaxHP, Float afPost)
     Int n = BandAV.Length
     Int i = 0
     If !Calculated || BandMult == None || BandMult.Length != n
@@ -288,12 +288,8 @@ Function Recalc(Int aiLevel, Float afDR, Float afER, Float afThreat, Float afEna
     Float k = KFor(aiLevel)
     Float floorDamage = (HP_REF_BASE + HP_REF_PER_LEVEL * (aiLevel - 1)) / FLOOR_DIVISOR
     Float s = Math.pow(2.0, (afThreat - 5.0) / 4.0)
-    ; Целая силовая броня — как обычная броня с тем же DR, сломанные части — урон × PADamageMult / 0.7.
     If afPA <= 0.0
         afPA = 1.0
-    EndIf
-    If abInPA
-        s *= afPA / PA_REFERENCE
     EndIf
     Float extraScale = afMaxHP * s / afPost
     Float ph
